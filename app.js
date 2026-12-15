@@ -210,6 +210,29 @@ async function flush() {
 }
 setInterval(flush, 60000);
 
+
+// ---------- print (no prices) ----------
+function printHTML(t) {
+  const names = Object.fromEntries(ref.members.map(m => [m.id, m.name]));
+  const runs = (rs, codes, title) => rs.length ? `<h3>${title}</h3><table><thead><tr><th>Street</th><th>Print #</th><th>Start MH</th><th>End MH</th>${codes.map(c => `<th>${c}</th>`).join("")}<th>Footage</th><th>Total ft</th></tr></thead><tbody>
+    ${rs.map(r => `<tr><td>${esc(r.street)}</td><td>${esc(r.print)}</td><td>${esc(r.smh)}</td><td>${esc(r.emh)}</td>${codes.map(c => `<td>${esc(r.c[c] || "")}</td>`).join("")}<td>${esc(r.ft)}</td><td>${num(cab(r) * (+r.ft || 0))}</td></tr>`).join("")}</tbody></table>` : "";
+  const L = lines(t);
+  return `<div class="pt"><h2>Daily ticket</h2>
+  <table class="hdr"><tr><td><b>Date:</b> ${esc(t.date ? fmtDay(t.date) + ", " + t.date.slice(0, 4) : "")}</td><td><b>Project #:</b> ${esc(t.job)}</td></tr>
+  <tr><td><b>Crew:</b> ${esc(t.crew)}</td><td><b>City / town:</b> ${esc(t.city)}</td></tr>
+  <tr><td colspan="2"><b>Who worked:</b> ${esc(t.roster.map(id => names[id] || "Former member").join(", "))}</td></tr></table>
+  ${runs(t.rem, CODES.rem.map(x => x[0]), "Removal")}
+  ${t.reels.filter(Boolean).length ? `<h3>Reel numbers</h3><p>${esc(t.reels.filter(Boolean).join(", "))}</p>` : ""}
+  ${runs(t.pla, CODES.pla.map(x => x[0]), "Placing")}
+  ${+t.v330 || +t.v399 ? `<h3>Manholes</h3><p>Pumped over 250 cu ft (V330): <b>${esc(t.v330 || 0)}</b> &nbsp; Manhole setups (V399): <b>${esc(t.v399 || 0)}</b></p>` : ""}
+  ${t.hrs.length ? `<h3>Hours</h3><table><thead><tr><th>Code</th><th>Who / what</th><th>Hours</th></tr></thead><tbody>${t.hrs.map(h => `<tr><td>${esc(h.code)}</td><td>${esc(h.who)}</td><td>${esc(h.hrs)}</td></tr>`).join("")}</tbody></table>` : ""}
+  <h3>Quantities by code</h3><table><thead><tr><th>Code</th><th>Description</th><th>Quantity</th></tr></thead><tbody>
+  ${L.map(l => `<tr><td>${esc(l.code)}</td><td>${esc(l.description)}</td><td>${num(l.qty)} ${esc(l.unit)}</td></tr>`).join("") || `<tr><td colspan="3">Nothing entered</td></tr>`}</tbody></table>
+  <div class="sig"><div>Foreman signature</div><div>Date</div></div></div>`;
+}
+function printTickets(ts) { $("print").innerHTML = ts.map(printHTML).join(""); setTimeout(() => window.print(), 50); }
+$("t-print").onclick = () => printTickets([T]);
+
 // ---------- ticket list ----------
 async function loadMine() {
   const waiting = Object.values(outbox);
@@ -222,6 +245,8 @@ async function loadMine() {
   if (error) { $("mineList").innerHTML = `<p class="warn">Couldn't load tickets (${esc(error.message)}).</p>`; return; }
   const names = Object.fromEntries(ref.members.map(m => [m.id, m.name]));
   $("mineList").innerHTML = data.map(t => `<button data-open="${esc(t.id)}">${esc(fmtDay(t.date))} · #${esc(t.job)}${isOffice() ? " · " + money(+t.total) : ""}<small>${esc(t.city || "")}${t.crew ? " · " + esc(t.crew) : ""} · ${esc((t.roster || []).map(id => (names[id] || "?").split(" ")[0]).join(", "))}</small></button>`).join("") || `<p class="note">No tickets yet.</p>`;
+  $("mineList").insertAdjacentHTML("afterbegin", data.length ? `<p class="row"><button id="printAll" class="ghost" style="width:auto;display:inline-block">Print these tickets</button></p>` : "");
+  $("printAll")?.addEventListener("click", e => { e.stopPropagation(); printTickets(data.map(fromRow)); });
   $("mineList").onclick = e => { const b = e.target.closest("[data-open]"); if (!b) return; const r = data.find(x => x.id === b.dataset.open); T = fromRow(r); location.hash = "#ticket"; renderTicket(); };
 }
 
@@ -291,13 +316,14 @@ function renderBilling() {
   ${R.fromCompany ? `<p class="warn">Extra-person pay taken from company: ${money(R.fromCompany)}</p>` : ""}
   <h3>Units by code, all jobs</h3><div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th class="n">Units</th><th class="n">Amount</th></tr></thead><tbody>
   ${Object.values(all).sort((a, b) => a.code.localeCompare(b.code)).map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.description)}</td><td class="n">${num(c.qty)} ${esc(c.unit)}</td><td class="n">${money(c.amt)}</td></tr>`).join("")}</tbody></table></div>
-  <p class="row"><button id="csvBill">Download billing (Excel CSV)</button></p></div>`
+  <p class="row"><button id="csvBill">Download billing (Excel CSV)</button><button id="printWeek">Print this week's tickets (no prices)</button></p></div>`
   + R.jobs.map(j => { const x = jobRow(j); return `<div class="card"><h2>Job ${esc(j.job)} <small>${esc(j.city || "")} · ${j.tickets.length} ticket${j.tickets.length > 1 ? "s" : ""}</small></h2><div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th class="n">Units</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
     ${Object.values(j.codes).sort((a, b) => a.code.localeCompare(b.code)).map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.description)}</td><td class="n">${num(c.qty)} ${esc(c.unit)}</td><td class="n">${c.prices.size > 1 ? "mixed" : money([...c.prices][0])}</td><td class="n">${money(c.amt)}</td></tr>`).join("")}
     <tr class="tot"><td></td><td>Job total</td><td></td><td></td><td class="n">${money(j.total)}</td></tr>
     <tr class="sub"><td></td><td>Retainer ${s.retainer_pct}%</td><td></td><td></td><td class="n">-${money(x.ret)}</td></tr>
     <tr class="sub"><td></td><td>Crew pool (${s.crew_pct}% less day deduction)</td><td></td><td></td><td class="n">${money(x.cr)}</td></tr>
     <tr class="sub"><td></td><td>Company</td><td></td><td></td><td class="n">${money(x.co)}</td></tr></tbody></table></div></div>`; }).join("");
+  $("printWeek").onclick = () => printTickets(weekTickets.map(fromRow));
   $("csvBill").onclick = () => { const rows = [["Week of", weekDays()[0]], [], ["Job", "City", "Code", "Description", "Units", "Unit", "Amount"]];
     R.jobs.forEach(j => Object.values(j.codes).forEach(c => rows.push([j.job, j.city, c.code, c.description, r2(c.qty), c.unit, r2(c.amt).toFixed(2)])));
     rows.push([], ["Billed", "", "", "", "", "", r2(R.total).toFixed(2)], ["Retainer", "", "", "", "", "", r2(R.retainer).toFixed(2)], ["Crew pool", "", "", "", "", "", r2(R.crew).toFixed(2)], ["Company", "", "", "", "", "", r2(R.company).toFixed(2)]);

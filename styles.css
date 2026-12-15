@@ -71,3 +71,21 @@ dialog::backdrop{background:#0008}
 body:not(.is-office) .office{display:none!important}
 [hidden]{display:none!important}
 code{background:var(--bg);padding:1px 4px;border-radius:4px}
+
+#print{display:none}
+@media print{
+  body{background:#fff;color:#000;font-size:12px}
+  body>*:not(#print){display:none!important}
+  #print{display:block}
+  .pt{page-break-after:always;break-after:page;color:#000}
+  .pt:last-child{page-break-after:auto;break-after:auto}
+  .pt h2{font-size:18px;margin:0 0 6px;border-bottom:2px solid #000;padding-bottom:4px}
+  .pt h3{font-size:13px;margin:10px 0 3px;text-transform:none}
+  .pt table{width:100%;border-collapse:collapse;font-size:11px}
+  .pt th,.pt td{border:1px solid #000;padding:3px 5px;color:#000}
+  .pt th{background:#eee;font-size:11px}
+  .pt .hdr td{border:0;padding:2px 8px 2px 0;font-size:13px}
+  .pt .sig{margin-top:28px;display:flex;gap:40px}
+  .pt .sig div{flex:1;border-top:1px solid #000;padding-top:3px;font-size:11px}
+  @page{margin:12mm}
+}

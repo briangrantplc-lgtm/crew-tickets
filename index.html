@@ -80,6 +80,7 @@
       <div class="bar">
         <span id="t-msg" class="msg"></span>
         <button type="button" id="t-del" class="ghost office" hidden>Delete</button>
+        <button type="button" id="t-print" class="ghost">Print</button>
         <button type="button" id="t-new" class="ghost">Clear</button>
         <button type="submit" class="pri">Save ticket</button>
       </div>
@@ -96,6 +97,8 @@
   <section id="v-pay" class="view"><div class="weekbar"><button class="ghost" data-wk="-1" aria-label="Previous week">‹</button><b class="wklabel"></b><button class="ghost" data-wk="1" aria-label="Next week">›</button><button class="ghost" data-wk="0">This week</button></div><div id="payOut"></div></section>
   <section id="v-setup" class="view"><div id="setupOut"></div></section>
 </main>
+
+<div id="print"></div>
 
 <dialog id="dlg"><p id="dlgTxt"></p><div class="row end"><button class="ghost" id="dlgNo">Cancel</button><button class="pri" id="dlgYes">OK</button></div></dialog>
 
