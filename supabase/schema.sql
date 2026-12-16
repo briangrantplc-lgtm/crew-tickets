@@ -126,3 +126,9 @@ create policy "approved people add tickets"    on public.tickets for insert
 create policy "crew edits own, office edits all" on public.tickets for update
   using (public.is_office() or (created_by = auth.uid() and public.is_approved()));
 create policy "office deletes tickets"         on public.tickets for delete using (public.is_office());
+
+-- ---------- table access for signed-in users ----------
+-- Newer Supabase projects don't grant table access automatically.
+-- The row rules above still decide which rows each person can see or change.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.settings, public.members, public.prices, public.tickets to authenticated;
