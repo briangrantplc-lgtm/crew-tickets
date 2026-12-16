@@ -1,6 +1,6 @@
 // Starts a Stripe Checkout page so the office can subscribe their company.
 // Secrets needed (Supabase > Edge Functions > Secrets): STRIPE_SECRET_KEY, STRIPE_PRICE_ID.
-import Stripe from "npm:stripe@17";
+import Stripe from "npm:stripe@23";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };

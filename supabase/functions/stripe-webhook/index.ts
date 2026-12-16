@@ -2,7 +2,7 @@
 // Deploy with JWT verification OFF (Stripe doesn't sign in). Secrets: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET.
 // In Stripe > Developers > Webhooks, send these events here:
 //   checkout.session.completed, customer.subscription.created, customer.subscription.updated, customer.subscription.deleted
-import Stripe from "npm:stripe@17";
+import Stripe from "npm:stripe@23";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, { httpClient: Stripe.createFetchHttpClient() });

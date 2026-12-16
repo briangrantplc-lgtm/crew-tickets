@@ -1,6 +1,6 @@
 // Opens Stripe's billing page (change card, cancel, invoices) for the office.
 // Secret needed: STRIPE_SECRET_KEY.
-import Stripe from "npm:stripe@17";
+import Stripe from "npm:stripe@23";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type" };
