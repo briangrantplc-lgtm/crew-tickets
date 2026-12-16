@@ -415,7 +415,7 @@ async function renderSetup() {
       <label>Retainer % <small>blank = ${esc(s.retainer_pct)}</small><input id="bk-ret" type="number" step="0.1" value="${esc(bk.retainer_pct ?? "")}"></label>
       <label style="display:flex;gap:8px;align-items:center;padding-top:22px"><input type="checkbox" id="bk-active"${bk.active ? " checked" : ""}> Active</label></div>` : ""}
     <div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th>Unit</th><th class="n">Price</th><th></th></tr></thead><tbody id="priceRows">
-    ${bookPrices.map(p => `<tr data-pid="${esc(p.id || "")}" data-code="${esc(p.code)}"><td><b>${esc(p.code)}</b></td><td><input data-k="description" value="${esc(p.description)}" aria-label="Description"></td><td style="width:80px"><input data-k="unit" value="${esc(p.unit)}" aria-label="Unit"></td><td style="width:110px"><input data-k="price" type="number" step="0.01" value="${esc(p.price)}" aria-label="Price"></td><td><button class="x" data-rmprice="${esc(p.id || "")}" aria-label="Remove code">✕</button></td></tr>`).join("")}</tbody></table></div>
+    ${bookPrices.map(p => `<tr data-prid="${esc(p.id || "")}" data-code="${esc(p.code)}"><td><b>${esc(p.code)}</b></td><td><input data-k="description" value="${esc(p.description)}" aria-label="Description"></td><td style="width:80px"><input data-k="unit" value="${esc(p.unit)}" aria-label="Unit"></td><td style="width:110px"><input data-k="price" type="number" step="0.01" value="${esc(p.price)}" aria-label="Price"></td><td><button class="x" data-rmprice="${esc(p.id || "")}" aria-label="Remove code">✕</button></td></tr>`).join("")}</tbody></table></div>
     <p class="note">New tickets use these prices. Saved tickets keep the prices they were saved with.</p>
     <p class="row"><input id="newCode" placeholder="New code, e.g. V320" style="max-width:200px"><button id="addPrice">Add code</button><button class="pri" id="savePrices">Save project type and prices</button><span class="msg" id="priceMsg"></span></p>`
     : `<h2>Project types</h2><p class="warn">Run the database update <code>supabase/002_project_types.sql</code> in Supabase to turn on project types and the project list.</p>`}</div>
@@ -448,8 +448,8 @@ async function renderSetup() {
   $("savePrices").onclick = async () => {
     const bv = {name:$("bk-name").value.trim() || bk.name, form:$("bk-form").value, crew_pct:$("bk-crew").value === "" ? null : +$("bk-crew").value, retainer_pct:$("bk-ret").value === "" ? null : +$("bk-ret").value, active:$("bk-active").checked};
     let {error} = await sb.from("price_books").update(bv).eq("id", selBook);
-    if (!error) { const rows = [...$("priceRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`).value; const old = bookPrices.find(p => p.id === tr.dataset.pid);
-        return {id:tr.dataset.pid, book_id:selBook, code:tr.dataset.code, description:g("description"), unit:g("unit").trim(), price:+g("price") || 0, sort:old?.sort || 0}; });
+    if (!error) { const rows = [...$("priceRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`).value; const old = bookPrices.find(p => p.id === tr.dataset.prid);
+        return {id:tr.dataset.prid, book_id:selBook, code:tr.dataset.code, description:g("description"), unit:g("unit").trim(), price:+g("price") || 0, sort:old?.sort || 0}; });
       if (rows.length) error = (await sb.from("prices").upsert(rows)).error; }
     $("priceMsg").textContent = error ? error.message : "Saved"; if (!error) await loadRef(); };
   $("addProj").onclick = () => { $("projRows").insertAdjacentHTML("beforeend", projRow({book_id:selBook, active:true})); $("projRows").lastElementChild.querySelector("input").focus(); };
