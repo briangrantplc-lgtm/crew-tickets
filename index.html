@@ -62,19 +62,22 @@
           <label>Crew name<input id="t-crew"></label>
           <label>Date<input id="t-date" type="date" required></label>
           <label>City / town<input id="t-city"></label>
-          <label>Project #<input id="t-job" required></label>
+          <label>Project #<input id="t-job" list="projList" required></label>
         </div>
+        <datalist id="projList"></datalist>
+        <label id="bookWrap" hidden>Project type<select id="t-book"></select></label>
       </div>
       <div class="card"><h2>Who worked <small>tap to change</small></h2><div class="chips" id="t-who"></div></div>
-      <div class="card"><h2>Removal <small>wreck-out runs</small></h2><div id="t-rem"></div><button type="button" class="dash" data-add="rem">+ Add removal run</button></div>
-      <div class="card"><h2>Reel numbers</h2><div id="t-reels"></div><button type="button" class="dash" id="addReel">+ Add reel</button></div>
-      <div class="card"><h2>Placing <small>new cable runs</small></h2><div id="t-pla"></div><button type="button" class="dash" data-add="pla">+ Add placing run</button></div>
-      <div class="card"><h2>Manholes</h2>
+      <div class="card ug" id="remCard"><h2>Removal <small>wreck-out runs</small></h2><div id="t-rem"></div><button type="button" class="dash" data-add="rem">+ Add removal run</button></div>
+      <div class="card ug"><h2>Reel numbers</h2><div id="t-reels"></div><button type="button" class="dash" id="addReel">+ Add reel</button></div>
+      <div class="card ug" id="plaCard"><h2>Placing <small>new cable runs</small></h2><div id="t-pla"></div><button type="button" class="dash" data-add="pla">+ Add placing run</button></div>
+      <div class="card ug"><h2>Manholes</h2>
         <div class="g2">
           <label>Pumped, over 250 cu ft (V330)<input id="t-v330" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></label>
           <label>Manhole setups (V399)<input id="t-v399" type="number" inputmode="numeric" min="0" step="1" placeholder="0"></label>
         </div>
       </div>
+      <div class="card"><h2 id="workTitle">Other work</h2><div id="t-work"></div><button type="button" class="dash" id="addWork">+ Add work line</button></div>
       <div class="card"><h2>Hours <small>labor and trucks</small></h2><div id="t-hrs"></div><button type="button" class="dash" id="addHr">+ Add hours</button></div>
       <div class="card office"><h2>Ticket total <small>office only</small></h2><div class="scroll"><table><thead><tr><th>Code</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead><tbody id="t-sum"></tbody><tfoot><tr><td colspan="3">Total</td><td class="n" id="t-total">$0.00</td></tr></tfoot></table></div></div>
       <div class="bar">

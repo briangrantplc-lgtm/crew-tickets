@@ -16,7 +16,7 @@ Money rules (change them under Setup):
 
 ### 1. Database (Supabase, free)
 1. Go to supabase.com, sign up, and click **New project**. Pick any name and a strong database password, and the region closest to you.
-2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success".
+2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`.
 3. Open **Project Settings → API**. Copy the **Project URL** and the **anon public** key.
 4. Put them into `config.js`:
    ```js
@@ -49,6 +49,15 @@ It opens full screen with its own icon, like a normal app.
 - `supabase/schema.sql`: tables, starting crew list and prices, and who-can-see-what rules
 - `sw.js`, `manifest.webmanifest`, `icons/`: what makes it installable and work offline
 - `vendor/supabase.js`: Supabase's browser library (v2.119.2), kept here so the app opens offline
+
+## Project types, codes and prices
+Under **Setup → Project types and prices** the office can:
+- Add a **new project type** (for example Aerial or Fiber splicing), optionally starting from a copy of another type's codes and prices.
+- Pick its **ticket layout**: *Underground* (removal/placing runs, reels, manholes) or *Simple* (code and quantity lines).
+- Give it its own **crew pool %** and **retainer %**, or leave them blank to use the main settings.
+- Add, edit or remove **codes and prices** for that type.
+
+Under **Setup → Projects** add each project # with its name, city and project type. When a crew picks that project # on a ticket, the city and the right codes fill in automatically.
 
 ## Backups and Excel
 Billing and Pay each have a **Download (Excel CSV)** button. Supabase also lets you export any table from **Table Editor → Export to CSV**.

@@ -89,3 +89,4 @@ code{background:var(--bg);padding:1px 4px;border-radius:4px}
   .pt .sig div{flex:1;border-top:1px solid #000;padding-top:3px;font-size:11px}
   @page{margin:12mm}
 }
+.scroll td input:not([type=checkbox]),.scroll td select{min-width:110px}
