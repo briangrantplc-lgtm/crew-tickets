@@ -16,7 +16,7 @@ Money rules (change them under Setup):
 
 ### 1. Database (Supabase, free)
 1. Go to supabase.com, sign up, and click **New project**. Pick any name and a strong database password, and the region closest to you.
-2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql` and `supabase/004_companies.sql`, in that order.
+2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql`, `supabase/004_companies.sql` and `supabase/005_payment_access.sql`, in that order.
 3. Open **Project Settings → API**. Copy the **Project URL** and the **anon public** key.
 4. Put them into `config.js`:
    ```js
