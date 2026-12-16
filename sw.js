@@ -1,6 +1,6 @@
 // Keeps the app's own files on the device so it opens with no signal.
 // Database calls (Supabase) always go to the network; the app queues tickets itself when offline.
-const CACHE = "crew-tickets-v4";
+const CACHE = "crew-tickets-v5";
 const FILES = ["./", "index.html", "styles.css", "app.js", "config.js", "vendor/supabase.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
