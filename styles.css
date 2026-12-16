@@ -90,3 +90,9 @@ code{background:var(--bg);padding:1px 4px;border-radius:4px}
   @page{margin:12mm}
 }
 .scroll td input:not([type=checkbox]),.scroll td select{min-width:110px}
+h1 small{font-size:13px;font-weight:500;opacity:.8;margin-left:6px}
+#coBanner{background:#fff4d6;color:#5a3d00;padding:8px 14px;font-size:14px;font-weight:600}
+#coBanner.bad{background:#ffe0e6;color:#8a0022}
+#coBanner a{color:inherit}
+.inv{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid #e5e7ef}
+.inv code{flex:1;min-width:220px;word-break:break-all;font-size:13px}

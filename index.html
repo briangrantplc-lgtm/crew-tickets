@@ -17,7 +17,7 @@
 <body>
 <header>
   <div class="hd">
-    <h1>Crew Tickets</h1>
+    <h1>Crew Tickets <small id="coName"></small></h1>
     <span id="net" class="pill"></span>
     <button id="menuBtn" class="ghost-l" hidden>Sign out</button>
   </div>
@@ -28,6 +28,7 @@
     <a href="#pay" class="office">Pay</a>
     <a href="#setup" class="office">Setup</a>
   </nav>
+  <div id="coBanner" hidden></div>
 </header>
 
 <main id="app">
@@ -39,7 +40,10 @@
     <div class="card narrow">
       <h2 id="authTitle">Sign in</h2>
       <form id="authForm">
+        <p id="inviteNote" class="ok" hidden></p>
         <label id="nameWrap" hidden>Your name<input id="aName" autocomplete="name"></label>
+        <label id="coWrap" hidden>Company name<input id="aCo" autocomplete="organization" placeholder="Starts a new company account"></label>
+        <p id="coNote" class="note" hidden>This starts a new company with a free trial. Joining a crew that's already set up? Ask the office for an invite link.</p>
         <label>Email<input id="aEmail" type="email" autocomplete="email" required></label>
         <label>Password<input id="aPass" type="password" autocomplete="current-password" minlength="6" required></label>
         <button class="pri wide" type="submit" id="authBtn">Sign in</button>

@@ -16,7 +16,7 @@ Money rules (change them under Setup):
 
 ### 1. Database (Supabase, free)
 1. Go to supabase.com, sign up, and click **New project**. Pick any name and a strong database password, and the region closest to you.
-2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql` and `supabase/003_project_money_rules.sql`, in that order.
+2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql` and `supabase/004_companies.sql`, in that order.
 3. Open **Project Settings → API**. Copy the **Project URL** and the **anon public** key.
 4. Put them into `config.js`:
    ```js
@@ -34,7 +34,7 @@ Money rules (change them under Setup):
 
 ### 3. First sign-in
 1. Open the app link and tap **New here? Create an account**. **The very first account becomes the office account**, so do this yourself first.
-2. Crew members open the same link, create their own accounts, and appear under **Setup → People with access**. Tick **Approved** for each one.
+2. Crew members join with an invite link from **Setup → Company** (after update 4), or before update 4 they create accounts and you tick **Approved** under **Setup → People with access**.
 3. Crew only see their own tickets and never see prices or pay.
 
 ### 4. Install on phones and tablets
@@ -63,3 +63,28 @@ Under **Setup → Projects** add each project # with its name, city and project 
 
 ## Backups and Excel
 Billing and Pay each have a **Download (Excel CSV)** button. Supabase also lets you export any table from **Table Editor → Export to CSV**.
+
+## Company accounts and subscriptions (update 4)
+
+After `supabase/004_companies.sql` is run, the app is multi-company:
+- **Everything already in the database becomes the first company**, on a free ("comped") plan. Rename it under **Setup → Company**.
+- **Starting a new company:** anyone who opens the app without an invite link and creates an account starts their own company (14-day free trial) as its office account, with its own crew, prices, projects and tickets. Companies never see each other's data.
+- **Adding people:** **Setup → Company → New crew invite link**, then text or email the link. Whoever opens it and creates an account joins your company as crew, already approved. Office invite links work for one person for 7 days. Turn a link off any time.
+- **When the trial or subscription ends**, people can still sign in, see and print everything, and download CSVs, but new tickets can't be saved until the office subscribes again.
+
+### Turning on payments (Stripe)
+1. Create a Stripe account at stripe.com. Stay in **Test mode** until everything works.
+2. **Product catalog → Add product**, e.g. "Crew Tickets monthly", with a recurring monthly price. Copy the price ID (`price_…`).
+3. **Developers → API keys**: copy the **Secret key** (`sk_test_…`). Never put it in `config.js` or anywhere in this repo.
+4. In Supabase, **Edge Functions → Deploy a new function → Via editor**, create three functions with these exact names and paste in each file:
+   - `create-checkout` ← `supabase/functions/create-checkout/index.ts`
+   - `billing-portal` ← `supabase/functions/billing-portal/index.ts`
+   - `stripe-webhook` ← `supabase/functions/stripe-webhook/index.ts` — then open its **Details** and turn **Verify JWT** off (Stripe can't sign in).
+5. In Stripe, **Developers → Webhooks → Add endpoint**: URL `https://<your-project>.supabase.co/functions/v1/stripe-webhook`, events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`. Copy its **Signing secret** (`whsec_…`).
+6. In Supabase, **Edge Functions → Secrets**, add `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and `STRIPE_WEBHOOK_SECRET`.
+7. In Stripe, **Settings → Billing → Customer portal**, turn it on (lets customers change card, see invoices and cancel).
+8. Test: make a new company with a second email, press **Setup → Subscribe**, and pay with card `4242 4242 4242 4242`. The plan should change to "Subscribed" within a few seconds.
+9. When it works, switch Stripe to Live mode and repeat steps 2, 3, 5 and 6 with the live keys.
+
+### On a desktop
+Open the app link in Chrome or Edge on the office computer and click the **Install** icon in the address bar. It gets its own window and desktop icon, the same as on phones.

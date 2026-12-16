@@ -19,10 +19,14 @@ const store = {
 };
 
 // ---------- state ----------
-let sb = null, user = null, profile = null;
+let sb = null, user = null, profile = null, company = null;
 let ref = store.get("ct-ref", {settings:null, members:[], prices:[], books:[], projects:[]}); // cached so the form works offline
 ref.books ||= []; ref.projects ||= [];
 let outbox = store.get("ct-outbox", {});   // tickets saved on this device, not yet sent
+let outboxBy = store.get("ct-outbox-by", {}); // which signed-in person saved each waiting ticket
+const saveOutbox = () => { store.set("ct-outbox", outbox); store.set("ct-outbox-by", outboxBy); };
+const mine = id => !outboxBy[id] || !user || outboxBy[id] === user.id;
+const waitingCount = () => Object.keys(outbox).filter(mine).length;
 let T = null;                               // ticket being edited
 let weekStart = null;
 let weekTickets = [];
@@ -65,7 +69,7 @@ function route() {
   if (v === "setup") renderSetup();
 }
 addEventListener("hashchange", route);
-function setNet() { const n = Object.keys(outbox).length; $("net").textContent = (navigator.onLine ? "Online" : "Offline") + (n ? " · " + n + " waiting to send" : ""); }
+function setNet() { const n = waitingCount(); $("net").textContent = (navigator.onLine ? "Online" : "Offline") + (n ? " · " + n + " waiting to send" : ""); }
 addEventListener("online", () => { setNet(); flush(); });
 addEventListener("offline", setNet);
 
@@ -76,23 +80,53 @@ function ask(text, yes) {
 
 // ---------- sign in ----------
 let signup = false;
-$("authSwap").onclick = () => { signup = !signup; $("nameWrap").hidden = !signup; $("authTitle").textContent = signup ? "Create account" : "Sign in";
+// An invite link looks like https://…/crew-tickets/?invite=abc123 and joins that company.
+const qs = new URLSearchParams(location.search);
+if (qs.get("invite")) { sessionStorage.setItem("ct-invite", qs.get("invite")); history.replaceState(null, "", location.pathname + location.hash); }
+let invite = sessionStorage.getItem("ct-invite") || "", inviteOk = null;
+function authFields() { $("nameWrap").hidden = !signup; $("coWrap").hidden = $("coNote").hidden = !signup || !!invite; }
+async function checkInvite() {
+  if (!invite || !sb) return;
+  const {data, error} = await sb.rpc("invite_info", {invite_code:invite});
+  if (error) { inviteOk = null; return; }  // database not updated yet: sign-up works the old way
+  const i = data && data[0];
+  inviteOk = !!i;
+  $("inviteNote").hidden = false;
+  if (i) { $("inviteNote").className = "ok"; $("inviteNote").textContent = "You're joining " + i.company + " as " + (i.role === "office" ? "office" : "crew") + ". Create your account below.";
+    if (!signup) $("authSwap").click(); }
+  else { $("inviteNote").className = "warn"; $("inviteNote").textContent = "That invite link has expired or was turned off. Ask the office for a new one."; invite = ""; sessionStorage.removeItem("ct-invite"); }
+  authFields();
+}
+$("authSwap").onclick = () => { signup = !signup; authFields(); $("authTitle").textContent = signup ? "Create account" : "Sign in";
   $("authBtn").textContent = signup ? "Create account" : "Sign in"; $("authSwap").textContent = signup ? "Have an account? Sign in" : "New here? Create an account"; $("authMsg").textContent = ""; };
 $("authForm").onsubmit = async e => {
   e.preventDefault(); $("authMsg").textContent = "Working…";
   const email = $("aEmail").value.trim(), password = $("aPass").value;
-  const r = signup ? await sb.auth.signUp({email, password, options:{data:{name:$("aName").value.trim()}}})
+  const meta = {name:$("aName").value.trim()};
+  if (invite) meta.invite = invite; else if ($("aCo").value.trim()) meta.company_name = $("aCo").value.trim();
+  const r = signup ? await sb.auth.signUp({email, password, options:{data:meta}})
                    : await sb.auth.signInWithPassword({email, password});
-  if (r.error) { $("authMsg").textContent = r.error.message; return; }
+  if (r.error) { $("authMsg").textContent = /database error/i.test(r.error.message) && invite ? "That invite link is no longer valid. Ask the office for a new one." : r.error.message; return; }
+  if (signup && invite) { invite = ""; sessionStorage.removeItem("ct-invite"); }
   if (signup && !r.data.session) { $("authMsg").textContent = "Check your email to confirm your account, then sign in."; return; }
   $("authMsg").textContent = "";
 };
-$("menuBtn").onclick = async () => { if (Object.keys(outbox).length && !(await ask("Some tickets haven't been sent yet. They'll stay on this device. Sign out anyway?", "Sign out"))) return; await sb.auth.signOut(); };
+$("menuBtn").onclick = async () => { if (waitingCount() && !(await ask("Some tickets haven't been sent yet. They'll stay on this device. Sign out anyway?", "Sign out"))) return; await sb.auth.signOut();
+  // Don't leave one company's crew list and prices on a shared tablet.
+  for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-company"]) localStorage.removeItem(k);
+  ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; };
 $("recheck").onclick = () => loadProfile();
 
 async function loadProfile() {
   const {data, error} = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
   if (!error) { profile = data; store.set("ct-profile", data); } else profile = store.get("ct-profile", null);
+  if (profile && profile.id !== user.id) profile = null;
+  if (profile && profile.company_id) {
+    if (ref.company_id && ref.company_id !== profile.company_id) { ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; localStorage.removeItem("ct-draft"); }
+    const c = await sb.from("companies").select("*").eq("id", profile.company_id).maybeSingle();
+    company = c.error ? store.get("ct-company", null) : c.data; if (!c.error) store.set("ct-company", company);
+  } else company = null;
+  companyBanner();
   document.body.classList.toggle("is-office", isOffice());
   $("nav").hidden = !(profile && profile.approved);
   $("mineTitle").textContent = isOffice() ? "All tickets" : "My tickets";
@@ -101,14 +135,14 @@ async function loadProfile() {
 }
 async function loadRef() {
   const [s, m, p, b, j] = await Promise.all([
-    sb.from("settings").select("*").eq("id", 1).maybeSingle(),
+    sb.from("settings").select("*").limit(1).maybeSingle(),
     sb.from("members").select("*").order("sort"),
     sb.from("prices").select("*").order("sort"),
     sb.from("price_books").select("*").order("sort"),
     sb.from("projects").select("*").order("number")
   ]);
   ref.typesReady = !b.error;
-  if (!s.error && !m.error && !p.error) { ref = {settings:s.data, members:m.data, prices:p.data, books:b.error ? [] : b.data, projects:j.error ? [] : j.data, typesReady:!b.error}; store.set("ct-ref", ref); }
+  if (!s.error && !m.error && !p.error) { ref = {settings:s.data, members:m.data, prices:p.data, books:b.error ? [] : b.data, projects:j.error ? [] : j.data, typesReady:!b.error, company_id:profile?.company_id || null}; store.set("ct-ref", ref); }
 }
 
 // ---------- ticket form ----------
@@ -221,7 +255,7 @@ $("t-del").onclick = async () => {
   if (!(await ask("Delete this ticket for good? It will come out of billing and pay.", "Delete"))) return;
   const {error} = await sb.from("tickets").delete().eq("id", T.id);
   if (error) return flash("Couldn't delete: " + error.message);
-  delete outbox[T.id]; store.set("ct-outbox", outbox); T = blank(); renderTicket(); flash("Ticket deleted");
+  delete outbox[T.id]; delete outboxBy[T.id]; saveOutbox(); T = blank(); renderTicket(); flash("Ticket deleted");
 };
 tf.addEventListener("submit", async e => {
   e.preventDefault();
@@ -229,7 +263,8 @@ tf.addEventListener("submit", async e => {
   if (activeMembers().length && !T.roster.length) return flash("Check who worked");
   if (!lines(T).length && !(await ask("This ticket has no footage, manholes or hours. Save it anyway?", "Save"))) return;
   store.set("ct-lastcrew", T.crew);
-  outbox[T.id] = toRow(T); store.set("ct-outbox", outbox);
+  if (!canSave()) return flash("Tickets can't be saved: the company subscription has ended. The office can renew it under Setup.", 8000);
+  outbox[T.id] = toRow(T); outboxBy[T.id] = user.id; saveOutbox();
   T = blank(); renderTicket(); scrollTo({top:0});
   const sent = await flush();
   flash(sent ? "Saved and sent to the office" : "Saved on this device. It will send when there's signal.", 6000);
@@ -239,16 +274,17 @@ tf.addEventListener("submit", async e => {
 let flushing = false;
 async function flush() {
   setNet();
-  if (!sb || !user || flushing || !navigator.onLine) return Object.keys(outbox).length === 0;
+  if (!sb || !user || flushing || !navigator.onLine) return waitingCount() === 0;
   flushing = true;
   try {
     for (const [id, row] of Object.entries(outbox)) {
+      if (!mine(id)) continue;  // saved by someone else on this device: waits for them to sign in
       const {error} = await sb.from("tickets").upsert(row);
-      if (!error) delete outbox[id];
+      if (!error) { delete outbox[id]; delete outboxBy[id]; }
       else { console.warn("send failed", id, error); $("net").title = error.message; }
     }
-  } finally { flushing = false; store.set("ct-outbox", outbox); setNet(); }
-  return Object.keys(outbox).length === 0;
+  } finally { flushing = false; saveOutbox(); setNet(); }
+  return waitingCount() === 0;
 }
 setInterval(flush, 60000);
 
@@ -279,7 +315,7 @@ $("t-print").onclick = () => printTickets([T]);
 
 // ---------- ticket list ----------
 async function loadMine() {
-  const waiting = Object.values(outbox);
+  const waiting = Object.keys(outbox).filter(mine);
   $("outbox").innerHTML = waiting.length ? `<p class="warn">${waiting.length} ticket${waiting.length > 1 ? "s" : ""} waiting to send from this device.</p><button class="pri" id="sendNow">Send now</button>` : "";
   $("sendNow")?.addEventListener("click", async () => { await flush(); loadMine(); });
   $("mineList").innerHTML = `<p class="note">Loading…</p>`;
@@ -399,6 +435,75 @@ function renderPay() {
   $("csvPay").onclick = () => download("pay-" + weekDays()[0] + ".csv", [["Week of", weekDays()[0]], [], ["Employee", ...days, "Pay"], ...rows.map(r => [r.m.name, ...days.map(d => r2(r.p.byDay[d] || 0).toFixed(2)), r2(r.p.gross).toFixed(2)])]);
 }
 
+// ---------- company account and subscription ----------
+const daysLeft = d => Math.ceil((new Date(d) - Date.now()) / 86400000);
+function companyOk(c) {
+  if (!c) return true;  // before update 4, or offline with nothing cached
+  if (["active", "trialing", "comped", "past_due"].includes(c.status)) return true;
+  return c.status === "trial" && new Date(c.trial_ends_at) > new Date();
+}
+const canSave = () => companyOk(company);
+function companyBanner() {
+  const b = $("coBanner"); $("coName").textContent = company ? company.name : "";
+  let msg = "", bad = false;
+  if (company && !companyOk(company)) { bad = true; msg = isOffice() ? `Your subscription has ended, so tickets can't be saved. <a href="#setup">Subscribe under Setup</a> to turn saving back on. Everything saved so far is still here.` : "Your company's subscription has ended, so tickets can't be saved. Let the office know."; }
+  else if (company && company.status === "trial" && isOffice()) { const n = daysLeft(company.trial_ends_at); if (n <= 7) msg = `Free trial: ${n} day${n === 1 ? "" : "s"} left. <a href="#setup">Subscribe under Setup</a>.`; }
+  else if (company && company.status === "past_due" && isOffice()) msg = `The last payment didn't go through. <a href="#setup">Update the card under Setup</a>.`;
+  b.innerHTML = msg; b.hidden = !msg; b.classList.toggle("bad", bad);
+}
+const PLAN = {trial:"Free trial", trialing:"Trial (subscribed)", active:"Subscribed", past_due:"Payment failed, retrying", canceled:"Cancelled", unpaid:"Unpaid", incomplete:"Payment not finished", incomplete_expired:"Payment not finished", paused:"Paused", comped:"Free (no charge)"};
+async function payPage(fn, msgEl) {
+  msgEl.textContent = "Opening the payment page…";
+  const {data, error} = await sb.functions.invoke(fn, {body:{returnUrl:location.origin + location.pathname}});
+  if (error || !data?.url) {
+    let why = data?.error || ""; try { if (!why && error?.context?.json) why = (await error.context.json()).error; } catch (e) {}
+    msgEl.textContent = why || "Payments aren't switched on yet (the Stripe step in the README hasn't been done).";
+    return;
+  }
+  location.href = data.url;
+}
+const inviteUrl = code => location.origin + location.pathname + "?invite=" + encodeURIComponent(code);
+async function companyCard() {
+  if (!company) return "";
+  const {data:inv} = await sb.from("invites").select("*").eq("revoked", false).order("created_at", {ascending:false});
+  const live = (inv || []).filter(i => (!i.expires_at || new Date(i.expires_at) > new Date()) && (i.max_uses == null || i.uses < i.max_uses));
+  const st = company.status, n = daysLeft(company.trial_ends_at);
+  const plan = (PLAN[st] || st) + (st === "trial" ? (n > 0 ? `, ${n} day${n === 1 ? "" : "s"} left` : ", ended") : "")
+    + (company.current_period_end && ["active", "trialing", "past_due"].includes(st) ? ` · renews ${new Date(company.current_period_end).toLocaleDateString("en-US", {month:"short", day:"numeric", year:"numeric"})}` : "");
+  return `<div class="card"><h2>Company</h2><div class="grid">
+    <label>Company name<input id="co-name" value="${esc(company.name)}"></label>
+    <label>Plan<input value="${esc(plan)}" readonly></label></div>
+    <p class="row"><button id="saveCo">Save name</button>
+    ${st === "comped" ? "" : company.stripe_subscription_id && !["canceled", "incomplete_expired"].includes(st) ? `<button class="pri" id="portal">Manage billing (card, invoices, cancel)</button>` : `<button class="pri" id="subscribe">Subscribe</button>`}
+    <span class="msg" id="coMsg"></span></p>
+    <h3>Invite links</h3>
+    <p class="note">Send a crew link by text or email. Whoever opens it and creates an account joins ${esc(company.name)} as crew, already approved. Turn a link off when you don't need it any more.</p>
+    <div id="invList">${live.map(i => `<div class="inv"><span class="tag">${i.role === "office" ? "Office" : "Crew"}</span><code>${esc(inviteUrl(i.code))}</code><small class="note">${i.uses} joined${i.max_uses ? " of " + i.max_uses : ""}${i.expires_at ? " · until " + esc(new Date(i.expires_at).toLocaleDateString("en-US", {month:"short", day:"numeric"})) : ""}</small><button data-copy="${esc(i.code)}">Copy</button><button data-revoke="${esc(i.code)}">Turn off</button></div>`).join("") || `<p class="note">No invite links yet.</p>`}</div>
+    <p class="row"><button id="invCrew">New crew invite link</button><button id="invOffice">New office invite link (one person, 7 days)</button><span class="msg" id="invMsg"></span></p></div>`;
+}
+function wireCompany() {
+  if (!company) return;
+  $("saveCo").onclick = async () => { const name = $("co-name").value.trim(); if (!name) return;
+    const {error} = await sb.from("companies").update({name}).eq("id", company.id); $("coMsg").textContent = error ? error.message : "Saved";
+    if (!error) { company.name = name; store.set("ct-company", company); companyBanner(); } };
+  $("subscribe")?.addEventListener("click", () => payPage("create-checkout", $("coMsg")));
+  $("portal")?.addEventListener("click", () => payPage("billing-portal", $("coMsg")));
+  const make = async row => { const {error} = await sb.from("invites").insert(row); if (error) $("invMsg").textContent = error.message; else renderSetup(); };
+  $("invCrew").onclick = () => make({role:"crew"});
+  $("invOffice").onclick = () => make({role:"office", max_uses:1, expires_at:new Date(Date.now() + 7 * 86400000).toISOString()});
+  $("invList").onclick = async e => { const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.copy) { try { await navigator.clipboard.writeText(inviteUrl(b.dataset.copy)); b.textContent = "Copied"; } catch (x) { prompt("Copy this link:", inviteUrl(b.dataset.copy)); } }
+    if (b.dataset.revoke && await ask("Turn off this invite link? Anyone who already joined keeps their account.", "Turn off")) { const {error} = await sb.from("invites").update({revoked:true}).eq("code", b.dataset.revoke); if (error) alert(error.message); else renderSetup(); } };
+}
+// Back from the payment page: Stripe tells the database a few seconds later, so check a few times.
+async function afterPaid() {
+  history.replaceState(null, "", location.pathname + location.hash);
+  for (let i = 0; i < 6; i++) { const {data} = await sb.from("companies").select("*").eq("id", company.id).maybeSingle();
+    if (data) { company = data; store.set("ct-company", data); companyBanner(); if (["active", "trialing"].includes(data.status)) break; }
+    await new Promise(r => setTimeout(r, 2500)); }
+  if (location.hash === "#setup") renderSetup();
+}
+
 // ---------- setup (office) ----------
 let selBook = null;
 async function renderSetup() {
@@ -413,7 +518,8 @@ async function renderSetup() {
     return `<tr data-id="${esc(p.id || "")}"><td style="width:130px"><input data-k="number" value="${esc(p.number || "")}" aria-label="Project number"></td><td><input data-k="name" value="${esc(p.name || "")}" aria-label="Name"></td><td><input data-k="city" value="${esc(p.city || "")}" aria-label="City"></td><td><select data-k="book_id" aria-label="Project type">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === p.book_id ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></td>`
     + (rulesReady() ? `<td><input data-k="crew_pct" type="number" step="0.1" placeholder="${esc(inh("crew_pct"))}" value="${esc(p.crew_pct ?? "")}" aria-label="Crew pool %"></td><td><input data-k="retainer_pct" type="number" step="0.1" placeholder="${esc(inh("retainer_pct"))}" value="${esc(p.retainer_pct ?? "")}" aria-label="Retainer %"></td><td><input data-k="day_deduct" type="number" step="1" placeholder="${esc(inh("day_deduct"))}" value="${esc(p.day_deduct ?? "")}" aria-label="Per day deduction"></td><td>${modeSel(p.split_mode, "type")}</td>` : "")
     + `<td><input type="checkbox" data-k="active"${p.active !== false ? " checked" : ""} aria-label="Active"></td></tr>`; };
-  el.innerHTML = `<div class="card"><h2>Money rules</h2><div class="grid">
+  const coHTML = await companyCard();
+  el.innerHTML = coHTML + `<div class="card"><h2>Money rules</h2><div class="grid">
     <label>Crew pool, % of billed<input id="s-crew" type="number" step="0.1" value="${esc(s.crew_pct)}"></label>
     <label>Taken off crew pool per day worked ($)<input id="s-day" type="number" step="1" value="${esc(s.day_deduct)}"></label>
     <label>Retainer, % of billed<input id="s-ret" type="number" step="0.1" value="${esc(s.retainer_pct)}"></label>
@@ -444,9 +550,10 @@ async function renderSetup() {
     <p class="row"><button id="addProj">Add project</button><button class="pri" id="saveProj">Save projects</button><span class="msg" id="projMsg"></span></p></div>` : ""}
   <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Approved</th></tr></thead><tbody>
     ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td><input type="checkbox" data-k="approved"${p.approved ? " checked" : ""}${p.id === user.id ? " disabled" : ""} aria-label="Approved"></td></tr>`).join("")}</tbody></table></div>
-    <p class="note">Crew members create their own account in the app, then show up here. Tick Approved so they can send tickets. Crew only see their own tickets and never see prices or pay.</p></div>`;
+    <p class="note">${company ? "People who join with an invite link show up here already approved. Untick Approved to shut someone out." : "Crew members create their own account in the app, then show up here. Tick Approved so they can send tickets."} Crew only see their own tickets and never see prices or pay.</p></div>`;
+  wireCompany();
   $("saveSettings").onclick = async () => { const v = {crew_pct:+$("s-crew").value || 0, day_deduct:+$("s-day").value || 0, retainer_pct:+$("s-ret").value || 0, week_start:+$("s-ws").value, split_mode:$("s-mode").value, updated_at:new Date().toISOString()};
-    const {error} = await sb.from("settings").update(v).eq("id", 1); $("setMsg").textContent = error ? error.message : "Saved"; if (!error) { await loadRef(); weekStart = null; } };
+    const {error} = await (company ? sb.from("settings").update(v).eq("company_id", company.id) : sb.from("settings").update(v).eq("id", 1)); $("setMsg").textContent = error ? error.message : "Saved"; if (!error) { await loadRef(); weekStart = null; } };
   $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id=""><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td><td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><input type="checkbox" data-k="active" checked aria-label="Active"></td></tr>`);
   $("saveMem").onclick = async () => { const rows = [...$("memRows").children].map((tr, i) => { const g = k => tr.querySelector(`[data-k=${k}]`);
       const r = {name:g("name").value.trim(), pct:+g("pct").value || 0, extra:g("extra").checked, active:g("active").checked, sort:i + 1}; if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.name);
@@ -492,8 +599,9 @@ if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {auth:{persistSession:true, autoRefreshToken:true}});
   sb.auth.onAuthStateChange((ev, session) => {
     const was = user?.id; user = session?.user || null; $("menuBtn").hidden = !user;
-    if (!user) { profile = null; document.body.classList.remove("is-office"); $("nav").hidden = true; route(); return; }
-    if (was !== user.id) setTimeout(loadProfile, 0);
+    if (!user) { profile = null; company = null; companyBanner(); document.body.classList.remove("is-office"); $("nav").hidden = true; route(); return; }
+    if (was !== user.id) setTimeout(async () => { await loadProfile(); if (qs.get("paid") && company) afterPaid(); }, 0);
   });
+  checkInvite();
 } else route();
 }
