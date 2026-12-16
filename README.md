@@ -1,4 +1,4 @@
-# Crew Tickets
+# Lineworx
 
 An installable phone/tablet app for underground crews and the office:
 
@@ -74,7 +74,7 @@ After `supabase/004_companies.sql` is run, the app is multi-company:
 
 ### Turning on payments (Stripe)
 1. Create a Stripe account at stripe.com. Stay in **Test mode** until everything works.
-2. **Product catalog → Add product**, e.g. "Crew Tickets monthly", with a recurring monthly price. Copy the price ID (`price_…`).
+2. **Product catalog → Add product**, e.g. "Lineworx monthly", with a recurring monthly price. Copy the price ID (`price_…`).
 3. **Developers → API keys**: copy the **Secret key** (`sk_test_…`). Never put it in `config.js` or anywhere in this repo.
 4. In Supabase, **Edge Functions → Deploy a new function → Via editor**, create three functions with these exact names and paste in each file:
    - `create-checkout` ← `supabase/functions/create-checkout/index.ts`
