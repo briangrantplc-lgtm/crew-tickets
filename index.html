@@ -49,7 +49,20 @@
         <button class="pri wide" type="submit" id="authBtn">Sign in</button>
       </form>
       <p class="msg" id="authMsg"></p>
-      <button class="link" id="authSwap">New here? Create an account</button>
+      <button class="link" id="authSwap">New here? Create an account</button><br>
+      <button class="link" id="forgotBtn">Forgot password?</button>
+    </div>
+  </section>
+
+  <section id="v-newpass" class="view">
+    <div class="card narrow">
+      <h2>Set a new password</h2>
+      <form id="npForm">
+        <label>New password<input id="npPass" type="password" autocomplete="new-password" minlength="6" required></label>
+        <label>Type it again<input id="npPass2" type="password" autocomplete="new-password" minlength="6" required></label>
+        <button class="pri wide" type="submit">Save new password</button>
+      </form>
+      <p class="msg" id="npMsg"></p>
     </div>
   </section>
 

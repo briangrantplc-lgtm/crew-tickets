@@ -55,9 +55,11 @@ function show(v) {
   document.querySelectorAll(".view").forEach(s => s.classList.toggle("on", s.id === "v-" + v));
   document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + v));
 }
+let recovering = false;  // opened from a "reset your password" email
 function route() {
   if (!sb) return show("setupneeded");
   if (!user) return show("login");
+  if (recovering) return show("newpass");
   if (!profile || !profile.approved) return show("pending");
   let v = (location.hash || "#ticket").slice(1);
   const officeOnly = ["billing", "pay", "setup"];
@@ -116,6 +118,22 @@ $("menuBtn").onclick = async () => { if (waitingCount() && !(await ask("Some tic
   for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-company"]) localStorage.removeItem(k);
   ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; };
 $("recheck").onclick = () => loadProfile();
+$("forgotBtn").onclick = async () => {
+  const email = $("aEmail").value.trim();
+  if (!email) { $("authMsg").textContent = "Type your email address above first, then tap Forgot password again."; $("aEmail").focus(); return; }
+  $("authMsg").textContent = "Sending…";
+  const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo:location.origin + location.pathname});
+  $("authMsg").textContent = error ? "Couldn't send the email: " + error.message : "If that email has an account, a reset link is on its way. Open it on this device. Check your junk folder too.";
+};
+$("npForm").onsubmit = async e => {
+  e.preventDefault();
+  const a = $("npPass").value, b = $("npPass2").value;
+  if (a !== b) { $("npMsg").textContent = "The two passwords don't match."; return; }
+  $("npMsg").textContent = "Saving…";
+  const {error} = await sb.auth.updateUser({password:a});
+  if (error) { $("npMsg").textContent = error.message; return; }
+  recovering = false; $("npMsg").textContent = ""; $("npForm").reset(); history.replaceState(null, "", location.pathname + "#ticket"); route();
+};
 
 async function loadProfile() {
   const {data, error} = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
@@ -616,6 +634,7 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catc
 if (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) {
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {auth:{persistSession:true, autoRefreshToken:true}});
   sb.auth.onAuthStateChange((ev, session) => {
+    if (ev === "PASSWORD_RECOVERY") { recovering = true; setTimeout(route, 0); }
     const was = user?.id; user = session?.user || null; $("menuBtn").hidden = !user;
     if (!user) { profile = null; company = null; companyBanner(); document.body.classList.remove("is-office"); $("nav").hidden = true; route(); return; }
     if (was !== user.id) setTimeout(async () => { await loadProfile(); if (qs.get("paid") && company) afterPaid(); }, 0);
