@@ -17,7 +17,23 @@ Deno.serve(async (req) => {
     const { data: me } = await admin.from("profiles").select("role, approved, company_id").eq("id", user.id).single();
     if (!me || me.role !== "office" || !me.approved) return reply({ error: "Only the office account can manage the subscription" }, 403);
     const { data: co } = await admin.from("companies").select("*").eq("id", me.company_id).single();
-    const { returnUrl } = await req.json().catch(() => ({}));
+    const { returnUrl, sync } = await req.json().catch(() => ({}));
+
+    // sync: ask Stripe for this company's latest subscription and store its status
+    // (a backup for when the webhook hasn't arrived).
+    if (sync) {
+      if (!co.stripe_customer_id) return reply({ status: co.status });
+      const list = await stripe.subscriptions.list({ customer: co.stripe_customer_id, status: "all", limit: 10 });
+      const rank = (x: Stripe.Subscription) => ["active", "trialing", "past_due"].includes(x.status) ? 1 : 0;
+      const sub = list.data.sort((a, b) => rank(b) - rank(a) || b.created - a.created)[0];
+      if (!sub) return reply({ status: co.status });
+      // deno-lint-ignore no-explicit-any
+      const end = (sub as any).current_period_end ?? (sub.items?.data?.[0] as any)?.current_period_end;
+      const fields = { status: sub.status, stripe_subscription_id: sub.id, current_period_end: end ? new Date(end * 1000).toISOString() : null };
+      const { error } = await admin.from("companies").update(fields).eq("id", co.id);
+      if (error) return reply({ error: error.message }, 500);
+      return reply(fields);
+    }
     const back = typeof returnUrl === "string" && returnUrl.startsWith("https://") ? returnUrl : req.headers.get("origin") || "";
 
     let customer = co.stripe_customer_id;

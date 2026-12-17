@@ -496,9 +496,15 @@ function wireCompany() {
     if (b.dataset.revoke && await ask("Turn off this invite link? Anyone who already joined keeps their account.", "Turn off")) { const {error} = await sb.from("invites").update({revoked:true}).eq("code", b.dataset.revoke); if (error) alert(error.message); else renderSetup(); } };
 }
 // Back from the payment page: Stripe tells the database a few seconds later, so check a few times.
+async function syncPlan() {
+  if (!company || !isOffice() || company.status === "comped" || !company.stripe_customer_id) return;
+  try { await sb.functions.invoke("create-checkout", {body:{sync:true}}); } catch (e) {}
+  const {data} = await sb.from("companies").select("*").eq("id", company.id).maybeSingle();
+  if (data) { company = data; store.set("ct-company", data); companyBanner(); }
+}
 async function afterPaid() {
   history.replaceState(null, "", location.pathname + location.hash);
-  for (let i = 0; i < 6; i++) { const {data} = await sb.from("companies").select("*").eq("id", company.id).maybeSingle();
+  for (let i = 0; i < 6; i++) { await syncPlan(); const {data} = await sb.from("companies").select("*").eq("id", company.id).maybeSingle();
     if (data) { company = data; store.set("ct-company", data); companyBanner(); if (["active", "trialing"].includes(data.status)) break; }
     await new Promise(r => setTimeout(r, 2500)); }
   if (location.hash === "#setup") renderSetup();
@@ -507,7 +513,7 @@ async function afterPaid() {
 // ---------- setup (office) ----------
 let selBook = null;
 async function renderSetup() {
-  await loadRef();
+  await Promise.all([loadRef(), syncPlan()]);
   const s = S(), el = $("setupOut");
   const {data:people} = await sb.from("profiles").select("*").order("created_at");
   if (!ref.books.some(b => b.id === selBook)) selBook = ref.books[0]?.id || null;
