@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
       }
       // deno-lint-ignore no-explicit-any
       const end = (sub as any).current_period_end ?? (sub.items?.data?.[0] as any)?.current_period_end;
-      const fields = { status: sub.status, stripe_subscription_id: sub.id, current_period_end: end ? new Date(end * 1000).toISOString() : null };
+      const fields = { status: sub.status, stripe_subscription_id: sub.id, stripe_customer_id: typeof sub.customer === "string" ? sub.customer : sub.customer.id, current_period_end: end ? new Date(end * 1000).toISOString() : null };
       const { error } = await admin.from("companies").update(fields).eq("id", co.id);
       if (error) return reply({ error: error.message }, 500);
       return reply(fields);
