@@ -533,7 +533,7 @@ async function afterPaid() {
 }
 
 // ---------- setup (office) ----------
-let selBook = null, showFormer = false;
+let selBook = null, showFormer = false, showDoneProj = false;
 async function renderSetup() {
   await Promise.all([loadRef(), syncPlan()]);
   const s = S(), el = $("setupOut");
@@ -548,10 +548,11 @@ async function renderSetup() {
   const bookPrices = ref.prices.filter(p => !ref.typesReady || p.book_id === selBook).sort((a, b) => a.sort - b.sort);
   const modeSel = (v, inherit) => `<select data-k="split_mode" aria-label="Split"><option value="">Same as ${esc(inherit)}</option>${MODES.map(([k, l]) => `<option value="${k}"${k === v ? " selected" : ""}>${l}</option>`).join("")}</select>`;
   const projRow = p => { const b = bookOf(p.book_id), inh = k => blankish(b[k]) ? s[k] : b[k];
-    return `<tr data-id="${esc(p.id || "")}"><td style="width:130px"><input data-k="number" value="${esc(p.number || "")}" aria-label="Project number"></td><td><input data-k="name" value="${esc(p.name || "")}" aria-label="Name"></td><td><input data-k="city" value="${esc(p.city || "")}" aria-label="City"></td><td><select data-k="book_id" aria-label="Project type">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === p.book_id ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></td>`
+    const on = p.active !== false;
+    return `<tr data-id="${esc(p.id || "")}" data-active="${on ? 1 : 0}"${on || showDoneProj ? "" : " hidden"}${on ? "" : ' class="former"'}><td style="width:130px"><input data-k="number" value="${esc(p.number || "")}" aria-label="Project number"></td><td><input data-k="name" value="${esc(p.name || "")}" aria-label="Name"></td><td><input data-k="city" value="${esc(p.city || "")}" aria-label="City"></td><td><select data-k="book_id" aria-label="Project type">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === p.book_id ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></td>`
     + (rulesReady() ? `<td><input data-k="crew_pct" type="number" step="0.1" placeholder="${esc(inh("crew_pct"))}" value="${esc(p.crew_pct ?? "")}" aria-label="Crew pool %"></td><td><input data-k="retainer_pct" type="number" step="0.1" placeholder="${esc(inh("retainer_pct"))}" value="${esc(p.retainer_pct ?? "")}" aria-label="Retainer %"></td><td><input data-k="day_deduct" type="number" step="1" placeholder="${esc(inh("day_deduct"))}" value="${esc(p.day_deduct ?? "")}" aria-label="Per day deduction"></td><td>${modeSel(p.split_mode, "type")}</td>` : "")
     + (assignReady ? crewPick(p) : "")
-    + `<td><input type="checkbox" data-k="active"${p.active !== false ? " checked" : ""} aria-label="Active"></td></tr>`; };
+    + `<td>${!p.id ? `<button type="button" data-rmnewproj>Remove</button>` : on ? `<button type="button" data-rmproj="${esc(p.id)}">Remove</button>` : `<button type="button" data-backproj="${esc(p.id)}">Bring back</button>`}</td></tr>`; };
   const coHTML = await companyCard();
   el.innerHTML = coHTML + `<div class="card"><h2>Money rules</h2><div class="grid">
     <label>Crew pool, % of billed<input id="s-crew" type="number" step="0.1" value="${esc(s.crew_pct)}"></label>
@@ -578,9 +579,10 @@ async function renderSetup() {
     <p class="note">New tickets use these prices. Saved tickets keep the prices they were saved with.</p>
     <p class="row"><input id="newCode" placeholder="New code, e.g. V320" style="max-width:200px"><button id="addPrice">Add code</button><button class="pri" id="savePrices">Save project type and prices</button><span class="msg" id="priceMsg"></span></p>`
     : `<h2>Project types</h2><p class="warn">Run the database update <code>supabase/002_project_types.sql</code> in Supabase to turn on project types and the project list.</p>`}</div>
-  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}${assignReady ? "<th>Crews who can use it</th>" : ""}<th>Active</th></tr></thead><tbody id="projRows">
+  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}${assignReady ? "<th>Crews who can use it</th>" : ""}<th></th></tr></thead><tbody id="projRows">
     ${ref.projects.map(p => projRow(p)).join("")}</tbody></table></div>
     <p class="note">${rulesReady() ? "Leave a money box blank to use the project type's setting (shown in grey), which falls back to Money rules at the top." : "Run the database update <code>supabase/003_project_money_rules.sql</code> to set crew %, retainer, day deduction and pay split for each project."}</p>
+    <p class="note">Remove a project when the job is finished. It comes off the crews' Project # list, and its tickets, billing and pay history stay.${ref.projects.some(p => p.active === false) ? ` <button type="button" class="link" id="showDoneProj">${showDoneProj ? "Hide" : "Show"} removed projects (${ref.projects.filter(p => p.active === false).length})</button>` : ""}</p>
     <p class="row"><button id="addProj">Add project</button><button class="pri" id="saveProj">Save projects</button><span class="msg" id="projMsg"></span></p></div>` : ""}
   <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th></tr></thead><tbody>
     ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td>${p.id === user.id ? "You" : p.approved ? `<button type="button" data-access="${esc(p.id)}" data-on="0">Remove access</button>` : `<span class="warn">No access</span> <button type="button" data-access="${esc(p.id)}" data-on="1">Give access</button>`}</td></tr>`).join("")}</tbody></table></div>
@@ -615,8 +617,14 @@ async function renderSetup() {
       if (rows.length) error = (await sb.from("prices").upsert(rows)).error; }
     $("priceMsg").textContent = error ? error.message : "Saved"; if (!error) await loadRef(); };
   $("addProj").onclick = () => { $("projRows").insertAdjacentHTML("beforeend", projRow({book_id:selBook, active:true})); $("projRows").lastElementChild.querySelector("input").focus(); };
+  $("projRows").addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.rmnewproj != null) return b.closest("tr").remove();
+    const id = b.dataset.rmproj || b.dataset.backproj; if (!id) return; const num = ref.projects.find(x => x.id === id)?.number || "this project";
+    if (b.dataset.rmproj && !(await ask(`Remove project ${num}? Crews won't be able to pick it any more. Its tickets, billing and pay history stay. You can bring it back later.`, "Remove"))) return;
+    const {error} = await sb.from("projects").update({active:!!b.dataset.backproj}).eq("id", id); if (error) return alert(error.message); renderSetup(); });
+  $("showDoneProj")?.addEventListener("click", () => { showDoneProj = !showDoneProj; renderSetup(); });
   $("saveProj").onclick = async () => { const rows = [...$("projRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`);
-      const r = {number:g("number").value.trim(), name:g("name").value.trim(), city:g("city").value.trim(), book_id:g("book_id").value, active:g("active").checked};
+      const r = {number:g("number").value.trim(), name:g("name").value.trim(), city:g("city").value.trim(), book_id:g("book_id").value, active:tr.dataset.active !== "0"};
       if (rulesReady()) { for (const k of ["crew_pct", "retainer_pct", "day_deduct"]) r[k] = g(k).value === "" ? null : +g(k).value; r.split_mode = g("split_mode").value || null; }
       if (assignReady) { const ids = [...g("crew_ids").querySelectorAll("input:checked")].map(x => x.value); r.crew_ids = ids.length ? ids : null; }
       if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.number);
