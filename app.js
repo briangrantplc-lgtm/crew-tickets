@@ -148,7 +148,7 @@ async function loadRef() {
 // ---------- ticket form ----------
 const run = () => ({street:"", print:"", smh:"", emh:"", c:{}, ft:""});
 const today = () => ymd(new Date());
-function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], prices:{}}; }
+function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], notes:"", prices:{}}; }
 const cab = r => Object.values(r.c).reduce((s, v) => s + (+v || 0), 0);
 function lines(t) {
   const q = {}; const add = (c, n) => { if (n > 0) q[c] = (q[c] || 0) + n; };
@@ -164,12 +164,12 @@ function lines(t) {
 function fromRow(r) {
   const d = r.detail || {};
   return {id:r.id, date:r.date, job:r.job, city:r.city || "", crew:r.crew || "", roster:r.roster || [], rem:d.rem || [], pla:d.pla || [], reels:d.reels?.length ? d.reels : [""],
-    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])), existing:true};
+    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], notes:d.notes || "", book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])), existing:true};
 }
 function toRow(t) {
   const L = lines(t);
   const row = {id:t.id, date:t.date, job:t.job.trim(), city:t.city.trim(), crew:t.crew.trim(), roster:t.roster,
-    detail:{rem:t.rem, pla:t.pla, reels:t.reels.filter(Boolean), v330:t.v330, v399:t.v399, hrs:t.hrs, work:(t.work || []).filter(w => w.code && +w.qty)},
+    detail:{rem:t.rem, pla:t.pla, reels:t.reels.filter(Boolean), v330:t.v330, v399:t.v399, hrs:t.hrs, work:(t.work || []).filter(w => w.code && +w.qty), notes:(t.notes || "").trim()},
     lines:L, total:r2(L.reduce((s, l) => s + l.qty * l.price, 0)), updated_at:new Date().toISOString()};
   if (ref.typesReady && t.book_id) row.book_id = t.book_id;
   return row;
@@ -192,7 +192,8 @@ function renderTicket() {
   if (!T) T = store.get("ct-draft", null) || blank();
   $("tTitle").textContent = T.existing ? "Edit ticket" : "Daily ticket";
   $("t-del").hidden = !T.existing || !isOffice();
-  for (const k of ["crew", "date", "city", "job", "v330", "v399"]) $("t-" + k).value = T[k] ?? "";
+  T.notes ??= "";
+  for (const k of ["crew", "date", "city", "job", "v330", "v399", "notes"]) $("t-" + k).value = T[k] ?? "";
   const bk = bookOf(T.book_id), pr = P(T.book_id), ug = bk.form !== "simple";
   $("bookWrap").hidden = books().length < 2;
   $("t-book").innerHTML = books().map(b => `<option value="${esc(b.id)}"${b.id === bk.id ? " selected" : ""}>${esc(b.name)}</option>`).join("");
@@ -304,6 +305,7 @@ function printHTML(t) {
   ${t.reels.filter(Boolean).length ? `<h3>Reel numbers</h3><p>${esc(t.reels.filter(Boolean).join(", "))}</p>` : ""}
   ${runs(t.pla, runCodes(t, "pla").map(x => x[0]), "Placing")}
   ${(t.work || []).filter(w => w.code).length ? `<h3>${bookOf(t.book_id).form === "simple" ? "Work done" : "Other work"}</h3><table><thead><tr><th>Code</th><th>Quantity</th><th>Street / note</th></tr></thead><tbody>${t.work.filter(w => w.code).map(w => `<tr><td>${esc(w.code)}</td><td>${esc(w.qty)}</td><td>${esc(w.note)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${(t.notes || "").trim() ? `<h3>Notes</h3><p style="white-space:pre-wrap">${esc(t.notes.trim())}</p>` : ""}
   ${+t.v330 || +t.v399 ? `<h3>Manholes</h3><p>Pumped over 250 cu ft (V330): <b>${esc(t.v330 || 0)}</b> &nbsp; Manhole setups (V399): <b>${esc(t.v399 || 0)}</b></p>` : ""}
   ${t.hrs.length ? `<h3>Hours</h3><table><thead><tr><th>Code</th><th>Who / what</th><th>Hours</th></tr></thead><tbody>${t.hrs.map(h => `<tr><td>${esc(h.code)}</td><td>${esc(h.who)}</td><td>${esc(h.hrs)}</td></tr>`).join("")}</tbody></table>` : ""}
   <h3>Quantities by code</h3><table><thead><tr><th>Code</th><th>Description</th><th>Quantity</th></tr></thead><tbody>

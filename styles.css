@@ -15,7 +15,7 @@ main{max-width:1100px;margin:auto;padding:12px 12px 120px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
 .narrow{max-width:420px;margin:30px auto}
 label{display:block;font-size:13px;color:var(--mut);font-weight:600;margin-bottom:8px}
-input,select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px;margin-top:3px}
+input,select,textarea{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px;margin-top:3px}
 input[type=checkbox]{width:22px;height:22px;min-height:0;margin:0;accent-color:var(--acc)}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 button{font:inherit;font-weight:700;min-height:44px;border-radius:8px;border:1px solid var(--line);padding:8px 14px;cursor:pointer;background:var(--panel);color:var(--ink)}
@@ -101,3 +101,4 @@ h1 .logo{width:36px;height:36px;border-radius:9px;flex:none;box-shadow:0 0 0 2px
 h1{min-width:0}h1 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38vw}
 @media (max-width:430px){h1 small{display:none}}
 .former td{opacity:.6}
+textarea{resize:vertical;line-height:1.4}
