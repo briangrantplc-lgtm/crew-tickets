@@ -512,7 +512,7 @@ async function afterPaid() {
 }
 
 // ---------- setup (office) ----------
-let selBook = null;
+let selBook = null, showFormer = false;
 async function renderSetup() {
   await Promise.all([loadRef(), syncPlan()]);
   const s = S(), el = $("setupOut");
@@ -533,9 +533,9 @@ async function renderSetup() {
     <label>Week starts on<select id="s-ws">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((d, i) => `<option value="${i}"${i == s.week_start ? " selected" : ""}>${d}</option>`).join("")}</select></label>
     <label>How the crew pool is split<select id="s-mode">${MODES.map(([v, l]) => `<option value="${v}"${v === s.split_mode ? " selected" : ""}>${l}</option>`).join("")}</select></label>
   </div><p class="row"><button class="pri" id="saveSettings">Save rules</button><span class="msg" id="setMsg"></span></p></div>
-  <div class="card"><h2>Crew list <small>names show on every phone's Who worked list</small></h2><div class="scroll"><table><thead><tr><th>Name</th><th class="n">Share %</th><th>Extra</th><th>Active</th></tr></thead><tbody id="memRows">
-    ${ref.members.map(m => `<tr data-id="${esc(m.id)}"><td><input data-k="name" value="${esc(m.name)}" aria-label="Name"></td><td style="width:100px"><input data-k="pct" type="number" step="0.1" value="${esc(m.pct)}" aria-label="Share"></td><td><input type="checkbox" data-k="extra"${m.extra ? " checked" : ""} aria-label="Extra"></td><td><input type="checkbox" data-k="active"${m.active ? " checked" : ""} aria-label="Active"></td></tr>`).join("")}</tbody></table></div>
-    <p class="note">Untick Active to take someone off the phones without losing their past tickets.</p>
+  <div class="card"><h2>Crew list <small>names show on every phone's Who worked list</small></h2><div class="scroll"><table><thead><tr><th>Name</th><th class="n">Share %</th><th>Extra</th><th></th></tr></thead><tbody id="memRows">
+    ${ref.members.map(m => `<tr data-id="${esc(m.id)}" data-active="${m.active ? 1 : 0}"${m.active || showFormer ? "" : " hidden"}${m.active ? "" : ' class="former"'}><td><input data-k="name" value="${esc(m.name)}" aria-label="Name"></td><td style="width:100px"><input data-k="pct" type="number" step="0.1" value="${esc(m.pct)}" aria-label="Share"></td><td><input type="checkbox" data-k="extra"${m.extra ? " checked" : ""} aria-label="Extra"></td><td>${m.active ? `<button type="button" data-rmmem="${esc(m.id)}">Remove</button>` : `<button type="button" data-backmem="${esc(m.id)}">Bring back</button>`}</td></tr>`).join("")}</tbody></table></div>
+    <p class="note">Remove takes someone off every phone's Who worked list. Their past tickets and pay stay as they were.${ref.members.some(m => !m.active) ? ` <button type="button" class="link" id="showFormer">${showFormer ? "Hide" : "Show"} former crew (${ref.members.filter(m => !m.active).length})</button>` : ""}</p>
     <p class="row"><button id="addMem">Add person</button><button class="pri" id="saveMem">Save crew list</button><span class="msg" id="memMsg"></span></p></div>
   <div class="card" id="typesCard">${ref.typesReady ? `<h2>Project types and prices <small>each type has its own codes and prices</small></h2>
     <div class="row"><label style="flex:1">Project type<select id="bkSel">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === selBook ? " selected" : ""}>${esc(b.name)}${b.active ? "" : " (inactive)"}</option>`).join("")}</select></label><button id="newBook">New project type</button></div>
@@ -555,15 +555,15 @@ async function renderSetup() {
     ${ref.projects.map(p => projRow(p)).join("")}</tbody></table></div>
     <p class="note">${rulesReady() ? "Leave a money box blank to use the project type's setting (shown in grey), which falls back to Money rules at the top." : "Run the database update <code>supabase/003_project_money_rules.sql</code> to set crew %, retainer, day deduction and pay split for each project."}</p>
     <p class="row"><button id="addProj">Add project</button><button class="pri" id="saveProj">Save projects</button><span class="msg" id="projMsg"></span></p></div>` : ""}
-  <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Approved</th></tr></thead><tbody>
-    ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td><input type="checkbox" data-k="approved"${p.approved ? " checked" : ""}${p.id === user.id ? " disabled" : ""} aria-label="Approved"></td></tr>`).join("")}</tbody></table></div>
-    <p class="note">${company ? "People who join with an invite link show up here already approved. Untick Approved to shut someone out." : "Crew members create their own account in the app, then show up here. Tick Approved so they can send tickets."} Crew only see their own tickets and never see prices or pay.</p></div>`;
+  <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th></tr></thead><tbody>
+    ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td>${p.id === user.id ? "You" : p.approved ? `<button type="button" data-access="${esc(p.id)}" data-on="0">Remove access</button>` : `<span class="warn">No access</span> <button type="button" data-access="${esc(p.id)}" data-on="1">Give access</button>`}</td></tr>`).join("")}</tbody></table></div>
+    <p class="note">${company ? "People who join with an invite link show up here already approved. Remove access when someone leaves: they're signed out of your company and can't see or send anything, and their past tickets stay." : "Crew members create their own account in the app, then show up here. Click Give access so they can send tickets."} Crew only see their own tickets and never see prices or pay.</p></div>`;
   wireCompany();
   $("saveSettings").onclick = async () => { const v = {crew_pct:+$("s-crew").value || 0, day_deduct:+$("s-day").value || 0, retainer_pct:+$("s-ret").value || 0, week_start:+$("s-ws").value, split_mode:$("s-mode").value, updated_at:new Date().toISOString()};
     const {error} = await (company ? sb.from("settings").update(v).eq("company_id", company.id) : sb.from("settings").update(v).eq("id", 1)); $("setMsg").textContent = error ? error.message : "Saved"; if (!error) { await loadRef(); weekStart = null; } };
-  $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id=""><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td><td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><input type="checkbox" data-k="active" checked aria-label="Active"></td></tr>`);
+  $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id="" data-active="1"><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td><td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><button type="button" data-rmnew>Remove</button></td></tr>`);
   $("saveMem").onclick = async () => { const rows = [...$("memRows").children].map((tr, i) => { const g = k => tr.querySelector(`[data-k=${k}]`);
-      const r = {name:g("name").value.trim(), pct:+g("pct").value || 0, extra:g("extra").checked, active:g("active").checked, sort:i + 1}; if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.name);
+      const r = {name:g("name").value.trim(), pct:+g("pct").value || 0, extra:g("extra").checked, active:tr.dataset.active === "1", sort:i + 1}; if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.name);
     const ins = rows.filter(r => !r.id), upd = rows.filter(r => r.id); let err = null;
     if (upd.length) err = (await sb.from("members").upsert(upd)).error; if (!err && ins.length) err = (await sb.from("members").insert(ins)).error;
     $("memMsg").textContent = err ? err.message : "Saved. Phones pick it up next time they open the app."; if (!err) renderSetup(); };
@@ -595,6 +595,15 @@ async function renderSetup() {
     if (upd.length) err = (await sb.from("projects").upsert(upd)).error; if (!err && ins.length) err = (await sb.from("projects").insert(ins)).error;
     $("projMsg").textContent = err ? (/duplicate/i.test(err.message) ? "That project # is already on the list." : err.message) : "Saved"; if (!err) renderSetup(); };
   }
+  $("memRows").addEventListener("click", async e => { const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.rmnew != null) return b.closest("tr").remove();
+    const id = b.dataset.rmmem || b.dataset.backmem; if (!id) return; const name = ref.members.find(m => m.id === id)?.name || "this person";
+    if (b.dataset.rmmem && !(await ask(`Remove ${name} from the crew list? They come off the Who worked list on every phone. Their past tickets and pay don't change.`, "Remove"))) return;
+    const {error} = await sb.from("members").update({active:!!b.dataset.backmem}).eq("id", id); if (error) return alert(error.message); renderSetup(); });
+  $("showFormer")?.addEventListener("click", () => { showFormer = !showFormer; renderSetup(); });
+  el.querySelectorAll("[data-access]").forEach(b => b.onclick = async () => { const on = b.dataset.on === "1", name = b.closest("tr").children[0].textContent;
+    if (!on && !(await ask(`Remove ${name}'s access? They won't be able to see or send tickets for your company. Their past tickets stay. You can give access back later.`, "Remove access"))) return;
+    const {error} = await sb.from("profiles").update({approved:on}).eq("id", b.dataset.access); if (error) return alert(error.message); renderSetup(); });
   el.querySelectorAll("[data-pid] [data-k]").forEach(i => i.onchange = async () => { const id = i.closest("tr").dataset.pid; const v = i.type === "checkbox" ? i.checked : i.value;
     const {error} = await sb.from("profiles").update({[i.dataset.k]:v}).eq("id", id); if (error) alert(error.message); });
 }

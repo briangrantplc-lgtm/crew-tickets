@@ -100,3 +100,4 @@ h1{display:flex;align-items:center;gap:10px}
 h1 .logo{width:36px;height:36px;border-radius:9px;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.35)}
 h1{min-width:0}h1 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:38vw}
 @media (max-width:430px){h1 small{display:none}}
+.former td{opacity:.6}
