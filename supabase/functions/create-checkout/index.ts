@@ -22,11 +22,19 @@ Deno.serve(async (req) => {
     // sync: ask Stripe for this company's latest subscription and store its status
     // (a backup for when the webhook hasn't arrived).
     if (sync) {
-      if (!co.stripe_customer_id) return reply({ status: co.status });
-      const list = await stripe.subscriptions.list({ customer: co.stripe_customer_id, status: "all", limit: 10 });
       const rank = (x: Stripe.Subscription) => ["active", "trialing", "past_due"].includes(x.status) ? 1 : 0;
-      const sub = list.data.sort((a, b) => rank(b) - rank(a) || b.created - a.created)[0];
-      if (!sub) return reply({ status: co.status });
+      let subs: Stripe.Subscription[] = [];
+      if (co.stripe_customer_id) subs = (await stripe.subscriptions.list({ customer: co.stripe_customer_id, status: "all", limit: 10 })).data;
+      if (!subs.length) {
+        try { subs = (await stripe.subscriptions.search({ query: `metadata['company_id']:'${co.id}'`, limit: 10 })).data; } catch (_) { /* search not available */ }
+      }
+      const sub = subs.sort((a, b) => rank(b) - rank(a) || b.created - a.created)[0];
+      if (!sub) {
+        const sessions = co.stripe_customer_id ? (await stripe.checkout.sessions.list({ customer: co.stripe_customer_id, limit: 5 })).data : [];
+        return reply({ status: co.status, note: co.stripe_customer_id
+          ? `Stripe has no subscription for this company yet (${sessions.length} checkout page(s) opened, latest ${sessions[0]?.status || "none"} / ${sessions[0]?.payment_status || "-"}).`
+          : "This company hasn't opened the Stripe payment page yet." });
+      }
       // deno-lint-ignore no-explicit-any
       const end = (sub as any).current_period_end ?? (sub.items?.data?.[0] as any)?.current_period_end;
       const fields = { status: sub.status, stripe_subscription_id: sub.id, current_period_end: end ? new Date(end * 1000).toISOString() : null };

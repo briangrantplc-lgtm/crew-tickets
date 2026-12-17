@@ -475,7 +475,7 @@ async function companyCard() {
     <label>Plan<input value="${esc(plan)}" readonly></label></div>
     <p class="row"><button id="saveCo">Save name</button>
     ${st === "comped" ? "" : company.stripe_subscription_id && !["canceled", "incomplete_expired"].includes(st) ? `<button class="pri" id="portal">Manage billing (card, invoices, cancel)</button>` : `<button class="pri" id="subscribe">Subscribe</button>`}
-    <span class="msg" id="coMsg"></span></p>
+    <span class="msg" id="coMsg">${esc(["trial", "canceled", "incomplete", "incomplete_expired"].includes(st) ? syncPlan.note || "" : "")}</span></p>
     <h3>Invite links</h3>
     <p class="note">Send a crew link by text or email. Whoever opens it and creates an account joins ${esc(company.name)} as crew, already approved. Turn a link off when you don't need it any more.</p>
     <div id="invList">${live.map(i => `<div class="inv"><span class="tag">${i.role === "office" ? "Office" : "Crew"}</span><code>${esc(inviteUrl(i.code))}</code><small class="note">${i.uses} joined${i.max_uses ? " of " + i.max_uses : ""}${i.expires_at ? " · until " + esc(new Date(i.expires_at).toLocaleDateString("en-US", {month:"short", day:"numeric"})) : ""}</small><button data-copy="${esc(i.code)}">Copy</button><button data-revoke="${esc(i.code)}">Turn off</button></div>`).join("") || `<p class="note">No invite links yet.</p>`}</div>
@@ -497,8 +497,9 @@ function wireCompany() {
 }
 // Back from the payment page: Stripe tells the database a few seconds later, so check a few times.
 async function syncPlan() {
-  if (!company || !isOffice() || company.status === "comped" || !company.stripe_customer_id) return;
-  try { await sb.functions.invoke("create-checkout", {body:{sync:true}}); } catch (e) {}
+  if (!company || !isOffice() || company.status === "comped") return;
+  try { const r = await sb.functions.invoke("create-checkout", {body:{sync:true}}); syncPlan.note = r.data?.note || r.data?.error || "";
+    if (r.error) { try { syncPlan.note = "Plan check: " + ((await r.error.context.json()).error || r.error.message); } catch (x) { syncPlan.note = "Plan check: " + r.error.message; } } } catch (e) {}
   const {data} = await sb.from("companies").select("*").eq("id", company.id).maybeSingle();
   if (data) { company = data; store.set("ct-company", data); companyBanner(); }
 }
