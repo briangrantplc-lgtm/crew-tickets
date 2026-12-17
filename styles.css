@@ -102,3 +102,5 @@ h1{min-width:0}h1 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsi
 @media (max-width:430px){h1 small{display:none}}
 .former td{opacity:.6}
 textarea{resize:vertical;line-height:1.4}
+.crewpick{min-width:150px}.crewpick summary{cursor:pointer;padding:8px 0;color:var(--acc);font-weight:600}
+.crewpick label{display:flex;gap:8px;align-items:center;padding:4px 0;font-weight:400}

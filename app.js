@@ -279,6 +279,7 @@ $("t-del").onclick = async () => {
 tf.addEventListener("submit", async e => {
   e.preventDefault();
   if (!T.date || !T.job.trim()) return flash("Fill in the date and project # first");
+  if (!isOffice() && !T.existing && ref.projects.some(p => p.active) && !projOf(T)) return flash("Pick your project # from the list. Ask the office if yours isn't there.", 7000);
   if (activeMembers().length && !T.roster.length) return flash("Check who worked");
   if (!lines(T).length && !(await ask("This ticket has no footage, manholes or hours. Save it anyway?", "Save"))) return;
   store.set("ct-lastcrew", T.crew);
@@ -537,6 +538,11 @@ async function renderSetup() {
   await Promise.all([loadRef(), syncPlan()]);
   const s = S(), el = $("setupOut");
   const {data:people} = await sb.from("profiles").select("*").order("created_at");
+  const assignReady = ref.typesReady && !(await sb.from("projects").select("crew_ids").limit(1)).error;
+  const crewLogins = (people || []).filter(x => x.role === "crew");
+  const crewPick = p => { const sel = p.crew_ids || [];
+    const label = sel.length ? crewLogins.filter(x => sel.includes(x.id)).map(x => x.name).join(", ") || sel.length + " crew" : "All crews";
+    return `<td><details class="crewpick" data-k="crew_ids"><summary>${esc(label)}</summary>${crewLogins.map(x => `<label><input type="checkbox" value="${esc(x.id)}"${sel.includes(x.id) ? " checked" : ""}> ${esc(x.name)}</label>`).join("") || `<p class="note">No crew logins yet.</p>`}<p class="note">None ticked = all crews.</p></details></td>`; };
   if (!ref.books.some(b => b.id === selBook)) selBook = ref.books[0]?.id || null;
   const bk = ref.books.find(b => b.id === selBook);
   const bookPrices = ref.prices.filter(p => !ref.typesReady || p.book_id === selBook).sort((a, b) => a.sort - b.sort);
@@ -544,6 +550,7 @@ async function renderSetup() {
   const projRow = p => { const b = bookOf(p.book_id), inh = k => blankish(b[k]) ? s[k] : b[k];
     return `<tr data-id="${esc(p.id || "")}"><td style="width:130px"><input data-k="number" value="${esc(p.number || "")}" aria-label="Project number"></td><td><input data-k="name" value="${esc(p.name || "")}" aria-label="Name"></td><td><input data-k="city" value="${esc(p.city || "")}" aria-label="City"></td><td><select data-k="book_id" aria-label="Project type">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === p.book_id ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></td>`
     + (rulesReady() ? `<td><input data-k="crew_pct" type="number" step="0.1" placeholder="${esc(inh("crew_pct"))}" value="${esc(p.crew_pct ?? "")}" aria-label="Crew pool %"></td><td><input data-k="retainer_pct" type="number" step="0.1" placeholder="${esc(inh("retainer_pct"))}" value="${esc(p.retainer_pct ?? "")}" aria-label="Retainer %"></td><td><input data-k="day_deduct" type="number" step="1" placeholder="${esc(inh("day_deduct"))}" value="${esc(p.day_deduct ?? "")}" aria-label="Per day deduction"></td><td>${modeSel(p.split_mode, "type")}</td>` : "")
+    + (assignReady ? crewPick(p) : "")
     + `<td><input type="checkbox" data-k="active"${p.active !== false ? " checked" : ""} aria-label="Active"></td></tr>`; };
   const coHTML = await companyCard();
   el.innerHTML = coHTML + `<div class="card"><h2>Money rules</h2><div class="grid">
@@ -571,7 +578,7 @@ async function renderSetup() {
     <p class="note">New tickets use these prices. Saved tickets keep the prices they were saved with.</p>
     <p class="row"><input id="newCode" placeholder="New code, e.g. V320" style="max-width:200px"><button id="addPrice">Add code</button><button class="pri" id="savePrices">Save project type and prices</button><span class="msg" id="priceMsg"></span></p>`
     : `<h2>Project types</h2><p class="warn">Run the database update <code>supabase/002_project_types.sql</code> in Supabase to turn on project types and the project list.</p>`}</div>
-  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}<th>Active</th></tr></thead><tbody id="projRows">
+  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}${assignReady ? "<th>Crews who can use it</th>" : ""}<th>Active</th></tr></thead><tbody id="projRows">
     ${ref.projects.map(p => projRow(p)).join("")}</tbody></table></div>
     <p class="note">${rulesReady() ? "Leave a money box blank to use the project type's setting (shown in grey), which falls back to Money rules at the top." : "Run the database update <code>supabase/003_project_money_rules.sql</code> to set crew %, retainer, day deduction and pay split for each project."}</p>
     <p class="row"><button id="addProj">Add project</button><button class="pri" id="saveProj">Save projects</button><span class="msg" id="projMsg"></span></p></div>` : ""}
@@ -610,7 +617,9 @@ async function renderSetup() {
   $("addProj").onclick = () => { $("projRows").insertAdjacentHTML("beforeend", projRow({book_id:selBook, active:true})); $("projRows").lastElementChild.querySelector("input").focus(); };
   $("saveProj").onclick = async () => { const rows = [...$("projRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`);
       const r = {number:g("number").value.trim(), name:g("name").value.trim(), city:g("city").value.trim(), book_id:g("book_id").value, active:g("active").checked};
-      if (rulesReady()) { for (const k of ["crew_pct", "retainer_pct", "day_deduct"]) r[k] = g(k).value === "" ? null : +g(k).value; r.split_mode = g("split_mode").value || null; } if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.number);
+      if (rulesReady()) { for (const k of ["crew_pct", "retainer_pct", "day_deduct"]) r[k] = g(k).value === "" ? null : +g(k).value; r.split_mode = g("split_mode").value || null; }
+      if (assignReady) { const ids = [...g("crew_ids").querySelectorAll("input:checked")].map(x => x.value); r.crew_ids = ids.length ? ids : null; }
+      if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.number);
     const ins = rows.filter(r => !r.id), upd = rows.filter(r => r.id); let err = null;
     if (upd.length) err = (await sb.from("projects").upsert(upd)).error; if (!err && ins.length) err = (await sb.from("projects").insert(ins)).error;
     $("projMsg").textContent = err ? (/duplicate/i.test(err.message) ? "That project # is already on the list." : err.message) : "Saved"; if (!err) renderSetup(); };

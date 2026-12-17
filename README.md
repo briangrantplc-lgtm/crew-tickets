@@ -16,7 +16,7 @@ Money rules (change them under Setup):
 
 ### 1. Database (Supabase, free)
 1. Go to supabase.com, sign up, and click **New project**. Pick any name and a strong database password, and the region closest to you.
-2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql`, `supabase/004_companies.sql` and `supabase/005_payment_access.sql`, in that order.
+2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql`, `supabase/004_companies.sql`, `supabase/005_payment_access.sql` and `supabase/006_project_crews.sql`, in that order.
 3. Open **Project Settings → API**. Copy the **Project URL** and the **anon public** key.
 4. Put them into `config.js`:
    ```js
@@ -88,3 +88,6 @@ After `supabase/004_companies.sql` is run, the app is multi-company:
 
 ### On a desktop
 Open the app link in Chrome or Edge on the office computer and click the **Install** icon in the address bar. It gets its own window and desktop icon, the same as on phones.
+
+## Which crews see which projects (update 6)
+Under **Setup → Projects**, the **Crews who can use it** column lists your crew logins. Tick the crews for a project and save. Leave all unticked and every crew can use it. Crews only ever see projects open to them in the Project # list, can only save tickets for a listed project, and only see tickets they created themselves. The office sees everything.
