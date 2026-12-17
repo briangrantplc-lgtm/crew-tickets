@@ -94,3 +94,6 @@ Under **Setup → Projects**, the **Crews who can use it** column lists your cre
 
 ## Hourly pay (update 7)
 Each project (or project type) has **Crew paid by**: *Production %* (the crew pool, as before) or *Hourly*. Set hourly rates per person in **Setup → Crew list** (only the office can see them). On an hourly project, the ticket's Who worked list asks for each person's hours, and Pay = hours × rate. The $/day deduction applies only to production-% tickets. Company = billed − retainer − crew pay.
+
+## Import a rate sheet
+The office **Import** tab reads a customer's price list (Excel .xlsx, CSV, or a PDF with real text, not a scan), finds each code, description, unit and pay rate, and shows them in a table to check and fix before saving. Save them as a new project type, or into an existing one (optionally updating prices for codes it already has). Libraries: `vendor/read-excel-file.min.js` (MIT) and `vendor/pdfjs/` (pdf.js, Apache-2.0), loaded only when the Import tab is used.

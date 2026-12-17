@@ -67,13 +67,14 @@ function route() {
   if (recovering) return show("newpass");
   if (!profile || !profile.approved) return show("pending");
   let v = (location.hash || "#ticket").slice(1);
-  const officeOnly = ["billing", "pay", "setup"];
+  const officeOnly = ["billing", "pay", "setup", "import"];
   if (!["ticket", "mine", ...officeOnly].includes(v) || (officeOnly.includes(v) && !isOffice())) v = "ticket";
   show(v);
   if (v === "ticket") renderTicket();
   if (v === "mine") loadMine();
   if (v === "billing" || v === "pay") loadWeek();
   if (v === "setup") renderSetup();
+  if (v === "import") renderImport();
 }
 addEventListener("hashchange", route);
 function setNet() { const n = waitingCount(); $("net").textContent = (navigator.onLine ? "Online" : "Offline") + (n ? " · " + n + " waiting to send" : ""); }
@@ -672,6 +673,131 @@ async function renderSetup() {
     const {error} = await sb.from("profiles").update({approved:on}).eq("id", b.dataset.access); if (error) return alert(error.message); renderSetup(); });
   el.querySelectorAll("[data-pid] [data-k]").forEach(i => i.onchange = async () => { const id = i.closest("tr").dataset.pid; const v = i.type === "checkbox" ? i.checked : i.value;
     const {error} = await sb.from("profiles").update({[i.dataset.k]:v}).eq("id", id); if (error) alert(error.message); });
+}
+
+// ---------- import a rate sheet (office) ----------
+// Reads Excel (.xlsx), CSV or PDF in the browser, finds code / description / unit / price on each row,
+// shows them for checking, then saves them as a project type's prices.
+let imp = null;  // {name, rows:[{on, code, description, unit, price}]}
+const loadScript = src => new Promise((ok, no) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("couldn't load " + src)); document.head.appendChild(s); });
+function parseCSV(text) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) { const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; continue; }
+    if (c === '"') q = true; else if (c === "," || c === "\t") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c; }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+async function rowsFromPDF(file) {
+  const pdfjs = await import(new URL("vendor/pdfjs/pdf.min.mjs", location.href).href);
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("vendor/pdfjs/pdf.worker.min.mjs", location.href).href;
+  const doc = await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise, out = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const items = (await (await doc.getPage(n)).getTextContent()).items.filter(it => it.str && it.str.trim());
+    const lines = [];  // group text by height on the page, then left to right
+    for (const it of items) { const y = it.transform[5]; let L = lines.find(l => Math.abs(l.y - y) < 3); if (!L) lines.push(L = {y, parts:[]}); L.parts.push({x:it.transform[4], w:it.width, s:it.str}); }
+    lines.sort((a, b) => b.y - a.y).forEach(L => { L.parts.sort((a, b) => a.x - b.x); const cells = []; let end = -1e9;
+      for (const p of L.parts) { if (cells.length && p.x - end < 6) cells[cells.length - 1] += (p.x - end > 1.5 ? " " : "") + p.s; else cells.push(p.s); end = p.x + p.w; }
+      out.push(cells.map(c => c.trim()).filter(Boolean)); });
+  }
+  return out;
+}
+async function readRows(file) {
+  const ext = file.name.toLowerCase().split(".").pop();
+  if (ext === "csv" || ext === "txt") return parseCSV(await file.text());
+  if (ext === "pdf") return rowsFromPDF(file);
+  if (ext === "xlsx") { if (!window.readXlsxFile) await loadScript("vendor/read-excel-file.min.js");
+    const sheets = await window.readXlsxFile(file, {worker:false}); return (Array.isArray(sheets) && sheets[0] && sheets[0].data ? sheets.flatMap(s => s.data) : sheets); }
+  if (ext === "xls") throw new Error("Old .xls files can't be read. In Excel, use File → Save As → Excel Workbook (.xlsx), then pick that file.");
+  throw new Error("Pick an .xlsx, .csv or .pdf file.");
+}
+const UNITS = {FT:"FT", LF:"FT", FOOT:"FT", FEET:"FT", EA:"EA", EACH:"EA", HR:"HR", HRS:"HR", HOUR:"HR", HOURS:"HR", DAY:"DAY", DAYS:"DAY", MI:"MI", MILE:"MI", SF:"SF", SY:"SY", CY:"CY", LS:"LS", LOT:"LS", JOB:"JOB", SET:"SET", PR:"PR", PAIR:"PR", WK:"WK", WEEK:"WK", MO:"MO", TON:"TON", GAL:"GAL", LB:"LB", POLE:"EA", SPAN:"SPAN", CT:"CT", UNIT:"EA"};
+const moneyVal = v => { if (typeof v === "number") return v; const m = String(v ?? "").trim().match(/^\(?\$?\s*(-?[\d,]*\.?\d+)\)?$/); return m ? +m[1].replace(/,/g, "") : null; };
+const isCode = v => { const s = String(v ?? "").trim(); return s.length <= 14 && /\d/.test(s) && /^[A-Z0-9][A-Z0-9.\-\/]*$/i.test(s) && !/^\$/.test(s) && !(/^\d+(\.\d+)?$/.test(s) && s.includes(".")); };
+const HEAD = {code:/^(code|item|item ?(#|no\.?|number)|unit code|billing code|cu|cpr|task|line ?item)$/i, description:/desc|description|work|task description|item description/i, unit:/^(unit|units|uom|u\/m|unit of measure|measure)$/i, price:/price|rate|pay|amount|cost|\$/i};
+function findItems(rows) {
+  rows = rows.map(r => (r || []).map(c => c instanceof Date ? "" : c === null || c === undefined ? "" : typeof c === "number" ? c : String(c).trim()));
+  // A header row (Code / Description / Unit / Price) tells us exactly which column is which.
+  let map = null, start = 0;
+  for (let i = 0; i < Math.min(rows.length, 40) && !map; i++) { const m = {};
+    rows[i].forEach((c, k) => { if (typeof c !== "string" || !c) return; for (const [f, re] of Object.entries(HEAD)) if (m[f] === undefined && re.test(c)) { m[f] = k; break; } });
+    if (m.code !== undefined && m.price !== undefined) { map = m; start = i + 1; } }
+  const items = [];
+  for (const r of rows.slice(start)) {
+    const cells = r.filter(c => c !== ""); if (cells.length < 2) continue;
+    let code, description = "", unit = "", price = null;
+    if (map && r.length > Math.max(...Object.values(map))) {
+      code = r[map.code]; price = moneyVal(r[map.price]); description = map.description !== undefined ? String(r[map.description]) : ""; unit = map.unit !== undefined ? String(r[map.unit]) : "";
+      if (!isCode(code)) code = null;
+    }
+    if (!code) {  // no usable header: work it out from what each cell looks like
+      const ci = cells.findIndex(isCode); if (ci < 0) continue; code = cells[ci];
+      let pi = -1; for (let k = cells.length - 1; k > ci; k--) if (moneyVal(cells[k]) !== null) { pi = k; break; }
+      price = pi >= 0 ? moneyVal(cells[pi]) : null;
+      const ui = cells.findIndex((c, k) => k !== ci && k !== pi && UNITS[String(c).toUpperCase().replace(/\.$/, "")]);
+      unit = ui >= 0 ? String(cells[ui]) : "";
+      description = cells.filter((c, k) => k !== ci && k !== pi && k !== ui && moneyVal(c) === null).join(" ");
+    }
+    code = String(code).trim().toUpperCase(); unit = String(unit || "").trim().toUpperCase().replace(/\.$/, ""); unit = UNITS[unit] || unit.slice(0, 6);
+    items.push({code, description:String(description || "").trim().replace(/\s+/g, " "), unit, price, on:price !== null && price >= 0});
+  }
+  const seen = new Map(); items.forEach(it => seen.set(it.code, it));  // the same code twice: keep the last one
+  return [...seen.values()];
+}
+function renderImport() {
+  if (!isOffice()) return;
+  $("impFile").onchange = async e => { const f = e.target.files[0]; if (!f) return; $("impMsg").textContent = "Reading " + f.name + "…"; $("impOut").innerHTML = "";
+    try { const rows = await readRows(f); const items = findItems(rows); imp = {name:f.name.replace(/\.[^.]+$/, ""), rows:items};
+      $("impMsg").textContent = items.length ? `Found ${items.length} code${items.length === 1 ? "" : "s"} in ${f.name}. Check them below.` : "No codes with prices were found in that file. If it's a scanned PDF (a picture of a page), it has no text to read: ask for the Excel or a text PDF.";
+      drawImport(); } catch (err) { console.error(err); $("impMsg").textContent = "Couldn't read that file: " + err.message; } };
+  if (imp) drawImport();
+}
+function drawImport() {
+  if (!imp || !imp.rows.length) { $("impOut").innerHTML = ""; return; }
+  const on = imp.rows.filter(r => r.on).length;
+  $("impOut").innerHTML = `<div class="card"><h2>Check the codes <small>${on} of ${imp.rows.length} ticked</small></h2>
+    <p class="note">Fix anything that came across wrong, and untick rows you don't want. Unticked rows aren't saved.</p>
+    <p class="row"><button type="button" id="impAll">Tick all</button><button type="button" id="impNone">Untick all</button></p>
+    <div class="scroll"><table><thead><tr><th></th><th>Code</th><th>Description</th><th>Unit</th><th class="n">Pays ($)</th></tr></thead><tbody id="impRows">
+    ${imp.rows.map((r, i) => `<tr data-i="${i}"${r.on ? "" : ' class="former"'}><td><input type="checkbox" data-f="on"${r.on ? " checked" : ""} aria-label="Import this row"></td><td style="width:120px"><input data-f="code" value="${esc(r.code)}" aria-label="Code"></td><td><input data-f="description" value="${esc(r.description)}" aria-label="Description"></td><td style="width:80px"><input data-f="unit" value="${esc(r.unit)}" aria-label="Unit"></td><td style="width:120px"><input data-f="price" type="number" step="0.0001" value="${esc(r.price ?? "")}" aria-label="Pays"></td></tr>`).join("")}</tbody></table></div></div>
+  <div class="card"><h2>Save to</h2><div class="grid">
+    <label>Project type<select id="impBook"><option value="">New project type…</option>${ref.books.map(b => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}</select></label>
+    <label id="impNameWrap">New project type name<input id="impName" value="${esc(imp.name)}"></label>
+    <label id="impFormWrap">Ticket layout<select id="impForm"><option value="simple">Simple (code and quantity lines)</option><option value="underground">Underground (runs, reels, manholes)</option></select></label>
+    <label id="impUpdWrap" hidden style="display:flex;gap:8px;align-items:center;padding-top:22px"><input type="checkbox" id="impUpd" checked> Update prices for codes it already has</label>
+  </div><p class="row"><button class="pri" id="impGo">Save ${on} code${on === 1 ? "" : "s"}</button><span class="msg" id="impSaveMsg"></span></p></div>`;
+  const tb = $("impRows");
+  tb.oninput = e => { const tr = e.target.closest("tr"), r = imp.rows[+tr.dataset.i], f = e.target.dataset.f;
+    if (f === "on") { r.on = e.target.checked; tr.classList.toggle("former", !r.on); $("impGo").textContent = `Save ${imp.rows.filter(x => x.on).length} codes`; }
+    else r[f] = f === "price" ? (e.target.value === "" ? null : +e.target.value) : e.target.value; };
+  $("impAll").onclick = () => { imp.rows.forEach(r => r.on = true); drawImport(); };
+  $("impNone").onclick = () => { imp.rows.forEach(r => r.on = false); drawImport(); };
+  const swap = () => { const nw = !$("impBook").value; $("impNameWrap").hidden = $("impFormWrap").hidden = !nw; $("impUpdWrap").hidden = nw; };
+  $("impBook").onchange = swap; swap();
+  $("impGo").onclick = async () => {
+    const pick = imp.rows.filter(r => r.on).map(r => ({...r, code:String(r.code).trim().toUpperCase()})).filter(r => r.code);
+    if (!pick.length) return $("impSaveMsg").textContent = "Nothing ticked.";
+    if (pick.some(r => r.price === null || isNaN(r.price))) return $("impSaveMsg").textContent = "Every ticked row needs a pay amount.";
+    $("impGo").disabled = true; $("impSaveMsg").textContent = "Saving…";
+    try {
+      let bookId = $("impBook").value;
+      if (!bookId) { const name = $("impName").value.trim() || imp.name;
+        const r = await sb.from("price_books").insert({name, form:$("impForm").value, sort:ref.books.length + 1}).select().single(); if (r.error) throw r.error; bookId = r.data.id; }
+      await loadRef();
+      const have = ref.prices.filter(p => p.book_id === bookId), byCode = Object.fromEntries(have.map(p => [p.code, p]));
+      let sort = have.reduce((m, p) => Math.max(m, +p.sort || 0), 0);
+      const add = pick.filter(r => !byCode[r.code]).map(r => ({book_id:bookId, code:r.code, description:r.description, unit:r.unit || "EA", price:+r.price, sort:++sort}));
+      const upd = $("impBook").value && $("impUpd").checked ? pick.filter(r => byCode[r.code]).map(r => ({id:byCode[r.code].id, book_id:bookId, code:r.code, description:r.description || byCode[r.code].description, unit:r.unit || byCode[r.code].unit, price:+r.price, sort:byCode[r.code].sort})) : [];
+      if (add.length) { const r = await sb.from("prices").insert(add); if (r.error) throw r.error; }
+      if (upd.length) { const r = await sb.from("prices").upsert(upd); if (r.error) throw r.error; }
+      await loadRef(); selBook = bookId;
+      const skipped = pick.length - add.length - upd.length;
+      $("impSaveMsg").innerHTML = `Saved: ${add.length} new${upd.length ? ", " + upd.length + " updated" : ""}${skipped ? ", " + skipped + " already there and left alone" : ""}. <a href="#setup">See it in Setup</a>. Then add projects of this type under Setup → Projects.`;
+    } catch (err) { $("impSaveMsg").textContent = "Couldn't save: " + err.message; }
+    $("impGo").disabled = false;
+  };
 }
 
 // ---------- start ----------
