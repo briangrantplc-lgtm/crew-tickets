@@ -104,3 +104,5 @@ h1{min-width:0}h1 small{white-space:nowrap;overflow:hidden;text-overflow:ellipsi
 textarea{resize:vertical;line-height:1.4}
 .crewpick{min-width:150px}.crewpick summary{cursor:pointer;padding:8px 0;color:var(--acc);font-weight:600}
 .crewpick label{display:flex;gap:8px;align-items:center;padding:4px 0;font-weight:400}
+.chips label .mh{width:74px;min-height:36px;margin:0 0 0 auto;padding:6px 8px;background:#fff;color:#0b1f4b}
+.chips:has(.mh){grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}

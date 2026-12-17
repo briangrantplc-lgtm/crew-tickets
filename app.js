@@ -39,7 +39,7 @@ const numOr = (v, d) => v === null || v === undefined || v === "" ? d : +v;
 // Money rules: a project's own value, else its project type's, else the main setting.
 const projOf = t => ref.projects.find(p => String(p.number).toLowerCase() === String(t.job || "").trim().toLowerCase());
 const blankish = v => v === null || v === undefined || v === "";
-const rule = (t, k) => { const p = projOf(t) || {}, b = bookOf(t.book_id); for (const v of [p[k], b[k]]) if (!blankish(v)) return k === "split_mode" ? v : +v; return S()[k]; };
+const rule = (t, k) => { const p = projOf(t) || {}, b = bookOf(t.book_id); for (const v of [p[k], b[k]]) if (!blankish(v)) return k === "split_mode" || k === "pay_mode" ? v : +v; return S()[k]; };
 const crewPctOf = t => rule(t, "crew_pct");
 const retPctOf = t => rule(t, "retainer_pct");
 const rulesReady = () => ref.books.length > 0 && "day_deduct" in ref.books[0];
@@ -47,6 +47,11 @@ const MODES = [["rescale","By % among who worked"],["even","Evenly per ticket"],
 let projFilter = "";
 const activeMembers = () => ref.members.filter(m => m.active).sort((a, b) => a.sort - b.sort);
 const isOffice = () => profile && profile.role === "office" && profile.approved;
+// Hourly pay: a project (or its type) can pay crews by the hour instead of a % of production.
+const hourly = t => rule(t, "pay_mode") === "hourly";
+const rateOf = id => +((ref.rates || {})[id]) || 0;
+const mhOf = t => (t.detail ? t.detail.mh : t.mh) || {};
+const hrsOf = (t, id) => +mhOf(t)[id] || 0;
 const CODES = {rem:[["V317","≤900 pair"],["V318",">900 pair"],["V319","Add'l simult."]], pla:[["V301","Open conduit"],["V303","Simultaneous"],["V302","Occupied"],["V304","Pull tape"]]};
 const HR = ["V705B","V706B","V701B","V704B","V751","V752"];
 
@@ -152,21 +157,23 @@ async function loadProfile() {
   route();
 }
 async function loadRef() {
-  const [s, m, p, b, j] = await Promise.all([
+  const [s, m, p, b, j, rt] = await Promise.all([
     sb.from("settings").select("*").limit(1).maybeSingle(),
     sb.from("members").select("*").order("sort"),
     sb.from("prices").select("*").order("sort"),
     sb.from("price_books").select("*").order("sort"),
-    sb.from("projects").select("*").order("number")
+    sb.from("projects").select("*").order("number"),
+    isOffice() ? sb.from("member_rates").select("*") : Promise.resolve({error:true})
   ]);
   ref.typesReady = !b.error;
-  if (!s.error && !m.error && !p.error) { ref = {settings:s.data, members:m.data, prices:p.data, books:b.error ? [] : b.data, projects:j.error ? [] : j.data, typesReady:!b.error, company_id:profile?.company_id || null}; store.set("ct-ref", ref); }
+  if (!s.error && !m.error && !p.error) { ref = {settings:s.data, members:m.data, prices:p.data, books:b.error ? [] : b.data, projects:j.error ? [] : j.data, typesReady:!b.error, company_id:profile?.company_id || null,
+    ratesReady:!rt.error, rates:rt.error ? {} : Object.fromEntries(rt.data.map(x => [x.member_id, +x.hourly_rate]))}; if (rt.error) delete ref.rates; store.set("ct-ref", ref); }
 }
 
 // ---------- ticket form ----------
 const run = () => ({street:"", print:"", smh:"", emh:"", c:{}, ft:""});
 const today = () => ymd(new Date());
-function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], notes:"", prices:{}}; }
+function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], notes:"", mh:{}, prices:{}}; }
 const cab = r => Object.values(r.c).reduce((s, v) => s + (+v || 0), 0);
 function lines(t) {
   const q = {}; const add = (c, n) => { if (n > 0) q[c] = (q[c] || 0) + n; };
@@ -182,12 +189,12 @@ function lines(t) {
 function fromRow(r) {
   const d = r.detail || {};
   return {id:r.id, date:r.date, job:r.job, city:r.city || "", crew:r.crew || "", roster:r.roster || [], rem:d.rem || [], pla:d.pla || [], reels:d.reels?.length ? d.reels : [""],
-    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], notes:d.notes || "", book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])), existing:true};
+    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], notes:d.notes || "", mh:d.mh || {}, book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])), existing:true};
 }
 function toRow(t) {
   const L = lines(t);
   const row = {id:t.id, date:t.date, job:t.job.trim(), city:t.city.trim(), crew:t.crew.trim(), roster:t.roster,
-    detail:{rem:t.rem, pla:t.pla, reels:t.reels.filter(Boolean), v330:t.v330, v399:t.v399, hrs:t.hrs, work:(t.work || []).filter(w => w.code && +w.qty), notes:(t.notes || "").trim()},
+    detail:{rem:t.rem, pla:t.pla, reels:t.reels.filter(Boolean), v330:t.v330, v399:t.v399, hrs:t.hrs, work:(t.work || []).filter(w => w.code && +w.qty), notes:(t.notes || "").trim(), mh:Object.fromEntries(Object.entries(t.mh || {}).filter(([id, h]) => t.roster.includes(id) && +h > 0).map(([id, h]) => [id, +h]))},
     lines:L, total:r2(L.reduce((s, l) => s + l.qty * l.price, 0)), updated_at:new Date().toISOString()};
   if (ref.typesReady && t.book_id) row.book_id = t.book_id;
   return row;
@@ -222,8 +229,11 @@ function renderTicket() {
   const codeOpts = sel => Object.values(pr).sort((a, b) => a.sort - b.sort).map(p => `<option value="${esc(p.code)}"${p.code === sel ? " selected" : ""}>${esc(p.code)} · ${esc(p.description)}</option>`).join("");
   $("t-work").innerHTML = (T.work || []).map((w, i) => `<div class="line" data-wl="${i}"><label>Code<select data-f="code"><option value="">Pick code</option>${codeOpts(w.code)}</select><input data-f="note" placeholder="Street or note" value="${esc(w.note)}"></label><label>Qty${pr[w.code] ? " (" + esc(pr[w.code].unit) + ")" : ""}<input data-f="qty" type="number" inputmode="decimal" min="0" step="any" value="${esc(w.qty)}"></label><button type="button" class="x" data-delwl="${i}" aria-label="Remove line">✕</button></div>`).join("");
   const ms = activeMembers(); const extraIds = T.roster.filter(id => !ms.some(m => m.id === id));
-  $("t-who").innerHTML = ms.map(m => `<label><input type="checkbox" data-m="${esc(m.id)}"${T.roster.includes(m.id) ? " checked" : ""}>${esc(m.name)}</label>`).join("")
-    + extraIds.map(id => { const m = ref.members.find(x => x.id === id); return `<label><input type="checkbox" data-m="${esc(id)}" checked>${esc(m ? m.name : "Former member")}</label>`; }).join("")
+  T.mh ||= {}; const hr = hourly(T);
+  const hrBox = id => hr && T.roster.includes(id) ? `<input class="mh" data-mh="${esc(id)}" type="number" inputmode="decimal" min="0" step="0.25" placeholder="Hrs" aria-label="Hours" value="${esc(T.mh[id] ?? "")}">` : "";
+  $("t-whoNote").hidden = !hr;
+  $("t-who").innerHTML = ms.map(m => `<label><input type="checkbox" data-m="${esc(m.id)}"${T.roster.includes(m.id) ? " checked" : ""}>${esc(m.name)}${hrBox(m.id)}</label>`).join("")
+    + extraIds.map(id => { const m = ref.members.find(x => x.id === id); return `<label><input type="checkbox" data-m="${esc(id)}" checked>${esc(m ? m.name : "Former member")}${hrBox(id)}</label>`; }).join("")
     || `<p class="note">No crew list yet. The office adds names under Setup.</p>`;
   $("t-rem").innerHTML = T.rem.map((r, i) => runHTML("rem", r, i)).join("");
   $("t-pla").innerHTML = T.pla.map((r, i) => runHTML("pla", r, i)).join("");
@@ -241,7 +251,8 @@ const tf = $("tf");
 tf.addEventListener("input", e => {
   const el = e.target; const id = el.id && el.id.startsWith("t-") ? el.id.slice(2) : null;
   if (id && id in T) { T[id] = el.value; return totals(); }
-  if (el.dataset.m) { T.roster = el.checked ? [...new Set([...T.roster, el.dataset.m])] : T.roster.filter(x => x !== el.dataset.m); return saveDraft(); }
+  if (el.dataset.mh) { T.mh[el.dataset.mh] = el.value; return saveDraft(); }
+  if (el.dataset.m) { T.roster = el.checked ? [...new Set([...T.roster, el.dataset.m])] : T.roster.filter(x => x !== el.dataset.m); return hourly(T) ? renderTicket() : saveDraft(); }
   if (el.dataset.reel != null) { T.reels[+el.dataset.reel] = el.value; return saveDraft(); }
   const rw = el.closest(".run");
   if (rw) { const r = T[rw.dataset.k][+rw.dataset.i]; if (el.dataset.code) r.c[el.dataset.code] = el.value; else r[el.dataset.f] = el.value;
@@ -253,7 +264,8 @@ tf.addEventListener("input", e => {
 $("t-job").addEventListener("change", () => { const p = ref.projects.find(x => x.number.toLowerCase() === T.job.trim().toLowerCase());
   if (!p) return; T.job = p.number; $("t-job").value = p.number;
   if (p.city && T.city !== p.city) { T.city = p.city; $("t-city").value = p.city; }
-  if (p.book_id && p.book_id !== T.book_id) { T.book_id = p.book_id; renderTicket(); } else saveDraft(); });
+  const wasHr = hourly(T) === $("t-whoNote").hidden;  // pay method changed, so the hours boxes need to show or hide
+  if (p.book_id && p.book_id !== T.book_id) { T.book_id = p.book_id; renderTicket(); } else if (wasHr) renderTicket(); else saveDraft(); });
 $("t-book").addEventListener("change", e => { T.book_id = e.target.value; renderTicket(); });
 tf.addEventListener("change", e => { if (e.target.tagName !== "SELECT") return; const hl = e.target.closest("[data-hr]"); if (hl) { T.hrs[+hl.dataset.hr].code = e.target.value; totals(); }
   const wl = e.target.closest("[data-wl]"); if (wl) { T.work[+wl.dataset.wl].code = e.target.value; renderTicket(); } });
@@ -281,6 +293,7 @@ tf.addEventListener("submit", async e => {
   if (!T.date || !T.job.trim()) return flash("Fill in the date and project # first");
   if (!isOffice() && !T.existing && ref.projects.some(p => p.active) && !projOf(T)) return flash("Pick your project # from the list. Ask the office if yours isn't there.", 7000);
   if (activeMembers().length && !T.roster.length) return flash("Check who worked");
+  if (hourly(T) && T.roster.some(id => !(+(T.mh || {})[id] > 0))) return flash("This project is paid hourly. Enter hours for everyone who worked.", 7000);
   if (!lines(T).length && !(await ask("This ticket has no footage, manholes or hours. Save it anyway?", "Save"))) return;
   store.set("ct-lastcrew", T.crew);
   if (!canSave()) return flash("Tickets can't be saved: the company subscription has ended. The office can renew it under Setup.", 8000);
@@ -318,7 +331,7 @@ function printHTML(t) {
   return `<div class="pt"><h2>Daily ticket</h2>
   <table class="hdr"><tr><td><b>Date:</b> ${esc(t.date ? fmtDay(t.date) + ", " + t.date.slice(0, 4) : "")}</td><td><b>Project #:</b> ${esc(t.job)}</td></tr>
   <tr><td><b>Crew:</b> ${esc(t.crew)}</td><td><b>City / town:</b> ${esc(t.city)}</td></tr>
-  <tr><td colspan="2"><b>Who worked:</b> ${esc(t.roster.map(id => names[id] || "Former member").join(", "))}</td></tr></table>
+  <tr><td colspan="2"><b>Who worked:</b> ${esc(t.roster.map(id => (names[id] || "Former member") + (hrsOf(t, id) ? " (" + num(hrsOf(t, id)) + " h)" : "")).join(", "))}</td></tr></table>
   ${t.book_id && ref.books.length > 1 ? `<p><b>Project type:</b> ${esc(bookOf(t.book_id).name)}</p>` : ""}
   ${runs(t.rem, runCodes(t, "rem").map(x => x[0]), "Removal")}
   ${t.reels.filter(Boolean).length ? `<h3>Reel numbers</h3><p>${esc(t.reels.filter(Boolean).join(", "))}</p>` : ""}
@@ -368,14 +381,19 @@ async function loadWeek() {
   renderBilling(); renderPay();
 }
 const tTotal = t => (t.lines || []).reduce((s, l) => s + (+l.qty || 0) * (+l.price || 0), 0);
-function dayCut(t) { const same = weekTickets.filter(x => x.date === t.date); const tot = same.reduce((s, x) => s + tTotal(x), 0);
+function dayCut(t) { if (hourly(t)) return 0;  // the $/day deduction only applies to production-% pay
+  const same = weekTickets.filter(x => x.date === t.date && !hourly(x)); const tot = same.reduce((s, x) => s + tTotal(x), 0);
   return (tot ? tTotal(t) / tot : 1 / same.length) * rule(t, "day_deduct"); }
-const tPool = t => tTotal(t) * crewPctOf(t) / 100 - dayCut(t);
+const tPool = t => hourly(t) ? (t.roster || []).reduce((a, id) => a + hrsOf(t, id) * rateOf(id), 0) : tTotal(t) * crewPctOf(t) / 100 - dayCut(t);
 function split(t) {
   const pool = tPool(t), mode = rule(t, "split_mode"), out = {}, warn = []; let fromCompany = 0;
   const present = ref.members.filter(m => (t.roster || []).includes(m.id));
   const regs = present.filter(m => !m.extra), extras = present.filter(m => m.extra), sumPct = a => a.reduce((s, m) => s + (+m.pct || 0), 0);
   if (!present.length) return {pool, out, fromCompany, warn:["nobody checked as working"]};
+  if (hourly(t)) { present.forEach(m => { out[m.id] = hrsOf(t, m.id) * rateOf(m.id);
+      if (!hrsOf(t, m.id)) warn.push(m.name + " has no hours entered");
+      else if (!rateOf(m.id)) warn.push(m.name + " has no hourly rate (Setup → Crew list)"); });
+    return {pool, out, fromCompany, warn}; }
   if (mode === "even") present.forEach(m => out[m.id] = pool / present.length);
   else if (mode === "rescale") { const w = sumPct(present) || 1; present.forEach(m => out[m.id] = pool * m.pct / w); }
   else if (mode === "company") { const w = sumPct(regs); if (w) regs.forEach(m => out[m.id] = pool * m.pct / w); extras.forEach(m => { out[m.id] = pool * m.pct / 100; fromCompany += out[m.id]; }); }
@@ -393,11 +411,12 @@ function rollup() {
   let fromCompany = 0; const warns = [];
   ts.forEach(t => { const r = split(t); fromCompany += r.fromCompany; r.warn.forEach(w => warns.push(fmtDay(t.date) + ", #" + t.job + ": " + w));
     for (const [id, v] of Object.entries(r.out)) { const p = pay[id]; if (!p) continue; p.gross += v; p.byJob[t.job] = (p.byJob[t.job] || 0) + v; p.byDay[t.date] = (p.byDay[t.date] || 0) + v; }
-    const who = ref.members.filter(m => (t.roster || []).includes(m.id)); who.forEach(m => { even[m.id].amt += tPool(t) / who.length; even[m.id].days.add(t.date); }); });
-  const retainer = ts.reduce((a, t) => a + tTotal(t) * retPctOf(t) / 100, 0), deduct = ts.reduce((a, t) => a + dayCut(t), 0), crew = ts.reduce((a, t) => a + tTotal(t) * crewPctOf(t) / 100, 0) - deduct;
+    const who = ref.members.filter(m => (t.roster || []).includes(m.id)); who.forEach(m => { even[m.id].amt += hourly(t) ? (r.out[m.id] || 0) : tPool(t) / who.length; even[m.id].days.add(t.date); });
+    if (hourly(t)) who.forEach(m => { pay[m.id].hours = (pay[m.id].hours || 0) + hrsOf(t, m.id); }); });
+  const retainer = ts.reduce((a, t) => a + tTotal(t) * retPctOf(t) / 100, 0), deduct = ts.reduce((a, t) => a + dayCut(t), 0), crew = ts.reduce((a, t) => a + tPool(t), 0);
   if (crew < 0) warns.push("Crew pool is below zero: day deductions are more than the crew's share of billed");
-  const mixed = ts.some(t => crewPctOf(t) != s.crew_pct || retPctOf(t) != s.retainer_pct || rule(t, "day_deduct") != s.day_deduct);
-  const modes = [...new Set(ts.map(t => rule(t, "split_mode")))];
+  const mixed = ts.some(t => hourly(t) || crewPctOf(t) != s.crew_pct || retPctOf(t) != s.retainer_pct || rule(t, "day_deduct") != s.day_deduct);
+  const modes = [...new Set(ts.map(t => hourly(t) ? "hourly" : rule(t, "split_mode")))];
   return {mixed, modes, deduct, ts, jobs:Object.values(jobs).sort((a, b) => String(a.job).localeCompare(String(b.job))), total, retainer, crew, nDays, company:total - retainer - crew - fromCompany, fromCompany, pay, even, warns};
 }
 function download(name, rows) {
@@ -409,7 +428,7 @@ function figs(R) {
   const ev = ref.members.filter(m => R.even[m.id]?.days.size).map(m => `<li>${esc(m.name)} <span class="note">${R.even[m.id].days.size}d</span> <b>${money(R.even[m.id].amt)}</b></li>`).join("");
   return `<div class="figs"><div class="hot"><small>Billed</small><strong>${money(R.total)}</strong></div>
   <div><small>Retainer${R.mixed ? "" : " (" + s.retainer_pct + "% of billed)"}</small><strong>${money(R.retainer)}</strong></div>
-  <div><small>Crew pool (${R.mixed ? "" : s.crew_pct + "% of billed, "}less ${money(R.deduct)} for ${R.nDays} day${R.nDays === 1 ? "" : "s"})</small><strong>${money(R.crew)}</strong></div>
+  <div><small>${R.modes.includes("hourly") ? "Crew pay (hourly and %" + (R.deduct ? ", less " + money(R.deduct) + " day deductions" : "") + ")" : `Crew pool (${R.mixed ? "" : s.crew_pct + "% of billed, "}less ${money(R.deduct)} for ${R.nDays} day${R.nDays === 1 ? "" : "s"})`}</small><strong>${money(R.crew)}</strong></div>
   <div class="wide2"><small>Crew pool split evenly per ticket</small>${ev ? `<ul>${ev}</ul>` : "–"}</div>
   <div><small>Company</small><strong>${money(R.company)}</strong></div></div>`;
 }
@@ -443,17 +462,18 @@ function renderPay() {
   const jobs = R.jobs.map(j => j.job), days = weekDays().filter(d => R.ts.some(t => t.date === d));
   const rows = ref.members.filter(m => m.active || R.pay[m.id].gross).map(m => ({m, p:R.pay[m.id]}));
   const gross = rows.reduce((a, r) => a + r.p.gross, 0), diff = gross - R.crew;
-  const modes = {rescale:"Shares are weighted by each person's % among whoever worked that ticket.", even:"Each ticket's crew pool is split evenly among the people on it.", company:"Regulars split the pool by %; extra people are paid on top from the company side.", fillin:"Regulars keep their %; an extra person takes the % of anyone who was out."};
-  $("payOut").innerHTML = figs(R) + `<div class="card"><h2>Crew pay</h2><p class="note">${R.modes.length > 1 ? "Split rules differ by project this week." : esc(modes[R.modes[0]] || "")} Change this under Setup.</p>
-  <div class="scroll"><table><thead><tr><th>Employee</th><th class="n">Share</th>${jobs.map(j => `<th class="n">#${esc(j)}</th>`).join("")}<th class="n">Pay</th></tr></thead><tbody>
-  ${rows.map(r => `<tr><td>${esc(r.m.name)}${r.m.extra ? ' <span class="tag">extra</span>' : ""}</td><td class="n">${R.modes.length === 1 && R.modes[0] === "even" ? "even" : num(r.m.pct) + "%"}</td>${jobs.map(j => `<td class="n">${money(r.p.byJob[j] || 0)}</td>`).join("")}<td class="n"><b>${money(r.p.gross)}</b></td></tr>`).join("")}
-  <tr class="tot"><td>Total</td><td></td>${jobs.map(j => `<td class="n">${money(rows.reduce((a, r) => a + (r.p.byJob[j] || 0), 0))}</td>`).join("")}<td class="n">${money(gross)}</td></tr></tbody></table></div>
-  <p>${Math.abs(diff) < 0.005 ? `<span class="ok">Adds up to the crew pool of ${money(R.crew)}.</span>` : `<span class="warn">Paid ${money(gross)} against a crew pool of ${money(R.crew)} (${diff > 0 ? "over" : "under"} by ${money(Math.abs(diff))}).</span>`}</p>
+  const modes = {rescale:"Shares are weighted by each person's % among whoever worked that ticket.", even:"Each ticket's crew pool is split evenly among the people on it.", company:"Regulars split the pool by %; extra people are paid on top from the company side.", fillin:"Regulars keep their %; an extra person takes the % of anyone who was out.", hourly:"Paid by the hour: hours on each ticket × each person's hourly rate."};
+  const anyHr = R.modes.includes("hourly"), onlyHr = anyHr && R.modes.length === 1;
+  $("payOut").innerHTML = figs(R) + `<div class="card"><h2>Crew pay</h2><p class="note">${R.modes.length > 1 ? "Pay rules differ by project this week: " + esc(R.modes.map(m => modes[m]).filter(Boolean).join(" ")) : esc(modes[R.modes[0]] || "")} Change this under Setup.</p>
+  <div class="scroll"><table><thead><tr><th>Employee</th><th class="n">${onlyHr ? "Rate" : "Share"}</th>${anyHr ? `<th class="n">Hours</th>` : ""}${jobs.map(j => `<th class="n">#${esc(j)}${R.jobs.find(x => x.job === j)?.tickets.some(hourly) ? " (hourly)" : ""}</th>`).join("")}<th class="n">Pay</th></tr></thead><tbody>
+  ${rows.map(r => `<tr><td>${esc(r.m.name)}${r.m.extra ? ' <span class="tag">extra</span>' : ""}</td><td class="n">${onlyHr ? money(rateOf(r.m.id)) + "/hr" : R.modes.length === 1 && R.modes[0] === "even" ? "even" : num(r.m.pct) + "%"}</td>${anyHr ? `<td class="n">${r.p.hours ? num(r.p.hours) : "–"}</td>` : ""}${jobs.map(j => `<td class="n">${money(r.p.byJob[j] || 0)}</td>`).join("")}<td class="n"><b>${money(r.p.gross)}</b></td></tr>`).join("")}
+  <tr class="tot"><td>Total</td><td></td>${anyHr ? `<td class="n">${num(rows.reduce((a, r) => a + (r.p.hours || 0), 0))}</td>` : ""}${jobs.map(j => `<td class="n">${money(rows.reduce((a, r) => a + (r.p.byJob[j] || 0), 0))}</td>`).join("")}<td class="n">${money(gross)}</td></tr></tbody></table></div>
+  <p>${Math.abs(diff) < 0.005 ? `<span class="ok">Adds up to the crew ${anyHr ? "pay" : "pool"} of ${money(R.crew)}.</span>` : `<span class="warn">Paid ${money(gross)} against a crew pool of ${money(R.crew)} (${diff > 0 ? "over" : "under"} by ${money(Math.abs(diff))}).</span>`}</p>
   ${R.warns.map(w => `<p class="warn">${esc(w)}</p>`).join("")}
   <p class="row"><button id="csvPay">Download pay (Excel CSV)</button></p></div>
   <div class="card"><h2>By day</h2><div class="scroll"><table><thead><tr><th>Employee</th>${days.map(d => `<th class="n">${esc(fmtDay(d))}</th>`).join("")}<th class="n">Pay</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td>${esc(r.m.name)}</td>${days.map(d => `<td class="n">${r.p.byDay[d] ? money(r.p.byDay[d]) : "–"}</td>`).join("")}<td class="n">${money(r.p.gross)}</td></tr>`).join("")}</tbody></table></div></div>`;
-  $("csvPay").onclick = () => download("pay-" + weekDays()[0] + ".csv", [["Week of", weekDays()[0]], [], ["Employee", ...days, "Pay"], ...rows.map(r => [r.m.name, ...days.map(d => r2(r.p.byDay[d] || 0).toFixed(2)), r2(r.p.gross).toFixed(2)])]);
+  $("csvPay").onclick = () => download("pay-" + weekDays()[0] + ".csv", [["Week of", weekDays()[0]], [], ["Employee", ...days, ...(anyHr ? ["Hourly hours"] : []), "Pay"], ...rows.map(r => [r.m.name, ...days.map(d => r2(r.p.byDay[d] || 0).toFixed(2)), ...(anyHr ? [r.p.hours || 0] : []), r2(r.p.gross).toFixed(2)])]);
 }
 
 // ---------- company account and subscription ----------
@@ -551,6 +571,7 @@ async function renderSetup() {
     const on = p.active !== false;
     return `<tr data-id="${esc(p.id || "")}" data-active="${on ? 1 : 0}"${on || showDoneProj ? "" : " hidden"}${on ? "" : ' class="former"'}><td style="width:130px"><input data-k="number" value="${esc(p.number || "")}" aria-label="Project number"></td><td><input data-k="name" value="${esc(p.name || "")}" aria-label="Name"></td><td><input data-k="city" value="${esc(p.city || "")}" aria-label="City"></td><td><select data-k="book_id" aria-label="Project type">${ref.books.map(b => `<option value="${esc(b.id)}"${b.id === p.book_id ? " selected" : ""}>${esc(b.name)}</option>`).join("")}</select></td>`
     + (rulesReady() ? `<td><input data-k="crew_pct" type="number" step="0.1" placeholder="${esc(inh("crew_pct"))}" value="${esc(p.crew_pct ?? "")}" aria-label="Crew pool %"></td><td><input data-k="retainer_pct" type="number" step="0.1" placeholder="${esc(inh("retainer_pct"))}" value="${esc(p.retainer_pct ?? "")}" aria-label="Retainer %"></td><td><input data-k="day_deduct" type="number" step="1" placeholder="${esc(inh("day_deduct"))}" value="${esc(p.day_deduct ?? "")}" aria-label="Per day deduction"></td><td>${modeSel(p.split_mode, "type")}</td>` : "")
+    + (ref.ratesReady ? `<td><select data-k="pay_mode" aria-label="Pay"><option value="">Same as type${blankish(b.pay_mode) ? "" : " (" + (b.pay_mode === "hourly" ? "hourly" : "%") + ")"}</option><option value="production"${p.pay_mode === "production" ? " selected" : ""}>Production %</option><option value="hourly"${p.pay_mode === "hourly" ? " selected" : ""}>Hourly</option></select></td>` : "")
     + (assignReady ? crewPick(p) : "")
     + `<td>${!p.id ? `<button type="button" data-rmnewproj>Remove</button>` : on ? `<button type="button" data-rmproj="${esc(p.id)}">Remove</button>` : `<button type="button" data-backproj="${esc(p.id)}">Bring back</button>`}</td></tr>`; };
   const coHTML = await companyCard();
@@ -561,8 +582,9 @@ async function renderSetup() {
     <label>Week starts on<select id="s-ws">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((d, i) => `<option value="${i}"${i == s.week_start ? " selected" : ""}>${d}</option>`).join("")}</select></label>
     <label>How the crew pool is split<select id="s-mode">${MODES.map(([v, l]) => `<option value="${v}"${v === s.split_mode ? " selected" : ""}>${l}</option>`).join("")}</select></label>
   </div><p class="row"><button class="pri" id="saveSettings">Save rules</button><span class="msg" id="setMsg"></span></p></div>
-  <div class="card"><h2>Crew list <small>names show on every phone's Who worked list</small></h2><div class="scroll"><table><thead><tr><th>Name</th><th class="n">Share %</th><th>Extra</th><th></th></tr></thead><tbody id="memRows">
-    ${ref.members.map(m => `<tr data-id="${esc(m.id)}" data-active="${m.active ? 1 : 0}"${m.active || showFormer ? "" : " hidden"}${m.active ? "" : ' class="former"'}><td><input data-k="name" value="${esc(m.name)}" aria-label="Name"></td><td style="width:100px"><input data-k="pct" type="number" step="0.1" value="${esc(m.pct)}" aria-label="Share"></td><td><input type="checkbox" data-k="extra"${m.extra ? " checked" : ""} aria-label="Extra"></td><td>${m.active ? `<button type="button" data-rmmem="${esc(m.id)}">Remove</button>` : `<button type="button" data-backmem="${esc(m.id)}">Bring back</button>`}</td></tr>`).join("")}</tbody></table></div>
+  <div class="card"><h2>Crew list <small>names show on every phone's Who worked list</small></h2><div class="scroll"><table><thead><tr><th>Name</th><th class="n">Share %</th>${ref.ratesReady ? `<th class="n">Hourly rate $</th>` : ""}<th>Extra</th><th></th></tr></thead><tbody id="memRows">
+    ${ref.members.map(m => `<tr data-id="${esc(m.id)}" data-active="${m.active ? 1 : 0}"${m.active || showFormer ? "" : " hidden"}${m.active ? "" : ' class="former"'}><td><input data-k="name" value="${esc(m.name)}" aria-label="Name"></td><td style="width:100px"><input data-k="pct" type="number" step="0.1" value="${esc(m.pct)}" aria-label="Share"></td>${ref.ratesReady ? `<td style="width:120px"><input data-k="rate" type="number" step="0.01" min="0" value="${esc((ref.rates || {})[m.id] ?? "")}" placeholder="0.00" aria-label="Hourly rate"></td>` : ""}<td><input type="checkbox" data-k="extra"${m.extra ? " checked" : ""} aria-label="Extra"></td><td>${m.active ? `<button type="button" data-rmmem="${esc(m.id)}">Remove</button>` : `<button type="button" data-backmem="${esc(m.id)}">Bring back</button>`}</td></tr>`).join("")}</tbody></table></div>
+    ${ref.ratesReady ? `<p class="note">Hourly rate is used only on projects set to "Crew paid by: Hourly". Crews never see rates.</p>` : ""}
     <p class="note">Remove takes someone off every phone's Who worked list. Their past tickets and pay stay as they were.${ref.members.some(m => !m.active) ? ` <button type="button" class="link" id="showFormer">${showFormer ? "Hide" : "Show"} former crew (${ref.members.filter(m => !m.active).length})</button>` : ""}</p>
     <p class="row"><button id="addMem">Add person</button><button class="pri" id="saveMem">Save crew list</button><span class="msg" id="memMsg"></span></p></div>
   <div class="card" id="typesCard">${ref.typesReady ? `<h2>Project types and prices <small>each type has its own codes and prices</small></h2>
@@ -573,13 +595,14 @@ async function renderSetup() {
       <label>Retainer % <small>blank = ${esc(s.retainer_pct)}</small><input id="bk-ret" type="number" step="0.1" value="${esc(bk.retainer_pct ?? "")}"></label>
       ${rulesReady() ? `<label>$ off crew pool per day <small>blank = ${esc(s.day_deduct)}</small><input id="bk-day" type="number" step="1" value="${esc(bk.day_deduct ?? "")}"></label>
       <label>Crew pay split<select id="bk-mode"><option value="">Same as Money rules</option>${MODES.map(([k, l]) => `<option value="${k}"${k === bk.split_mode ? " selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
+      ${ref.ratesReady ? `<label>Crew paid by<select id="bk-pay"><option value=""${!bk.pay_mode ? " selected" : ""}>Production %</option><option value="hourly"${bk.pay_mode === "hourly" ? " selected" : ""}>Hourly</option></select></label>` : ""}
       <label style="display:flex;gap:8px;align-items:center;padding-top:22px"><input type="checkbox" id="bk-active"${bk.active ? " checked" : ""}> Active</label></div>` : ""}
     <div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th>Unit</th><th class="n">Price</th><th></th></tr></thead><tbody id="priceRows">
     ${bookPrices.map(p => `<tr data-prid="${esc(p.id || "")}" data-code="${esc(p.code)}"><td><b>${esc(p.code)}</b></td><td><input data-k="description" value="${esc(p.description)}" aria-label="Description"></td><td style="width:80px"><input data-k="unit" value="${esc(p.unit)}" aria-label="Unit"></td><td style="width:110px"><input data-k="price" type="number" step="0.01" value="${esc(p.price)}" aria-label="Price"></td><td><button class="x" data-rmprice="${esc(p.id || "")}" aria-label="Remove code">✕</button></td></tr>`).join("")}</tbody></table></div>
     <p class="note">New tickets use these prices. Saved tickets keep the prices they were saved with.</p>
     <p class="row"><input id="newCode" placeholder="New code, e.g. V320" style="max-width:200px"><button id="addPrice">Add code</button><button class="pri" id="savePrices">Save project type and prices</button><span class="msg" id="priceMsg"></span></p>`
     : `<h2>Project types</h2><p class="warn">Run the database update <code>supabase/002_project_types.sql</code> in Supabase to turn on project types and the project list.</p>`}</div>
-  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}${assignReady ? "<th>Crews who can use it</th>" : ""}<th></th></tr></thead><tbody id="projRows">
+  ${ref.typesReady ? `<div class="card"><h2>Projects <small>crews pick these on the ticket</small></h2><div class="scroll"><table><thead><tr><th>Project #</th><th>Name</th><th>City / town</th><th>Project type</th>${rulesReady() ? "<th>Crew pool %</th><th>Retainer %</th><th>$ off per day</th><th>Crew pay split</th>" : ""}${ref.ratesReady ? "<th>Crew paid by</th>" : ""}${assignReady ? "<th>Crews who can use it</th>" : ""}<th></th></tr></thead><tbody id="projRows">
     ${ref.projects.map(p => projRow(p)).join("")}</tbody></table></div>
     <p class="note">${rulesReady() ? "Leave a money box blank to use the project type's setting (shown in grey), which falls back to Money rules at the top." : "Run the database update <code>supabase/003_project_money_rules.sql</code> to set crew %, retainer, day deduction and pay split for each project."}</p>
     <p class="note">Remove a project when the job is finished. It comes off the crews' Project # list, and its tickets, billing and pay history stay.${ref.projects.some(p => p.active === false) ? ` <button type="button" class="link" id="showDoneProj">${showDoneProj ? "Hide" : "Show"} removed projects (${ref.projects.filter(p => p.active === false).length})</button>` : ""}</p>
@@ -590,11 +613,15 @@ async function renderSetup() {
   wireCompany();
   $("saveSettings").onclick = async () => { const v = {crew_pct:+$("s-crew").value || 0, day_deduct:+$("s-day").value || 0, retainer_pct:+$("s-ret").value || 0, week_start:+$("s-ws").value, split_mode:$("s-mode").value, updated_at:new Date().toISOString()};
     const {error} = await (company ? sb.from("settings").update(v).eq("company_id", company.id) : sb.from("settings").update(v).eq("id", 1)); $("setMsg").textContent = error ? error.message : "Saved"; if (!error) { await loadRef(); weekStart = null; } };
-  $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id="" data-active="1"><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td><td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><button type="button" data-rmnew>Remove</button></td></tr>`);
+  $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id="" data-active="1"><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td>${ref.ratesReady ? `<td><input data-k="rate" type="number" step="0.01" min="0" placeholder="0.00" aria-label="Hourly rate"></td>` : ""}<td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><button type="button" data-rmnew>Remove</button></td></tr>`);
   $("saveMem").onclick = async () => { const rows = [...$("memRows").children].map((tr, i) => { const g = k => tr.querySelector(`[data-k=${k}]`);
-      const r = {name:g("name").value.trim(), pct:+g("pct").value || 0, extra:g("extra").checked, active:tr.dataset.active === "1", sort:i + 1}; if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.name);
-    const ins = rows.filter(r => !r.id), upd = rows.filter(r => r.id); let err = null;
-    if (upd.length) err = (await sb.from("members").upsert(upd)).error; if (!err && ins.length) err = (await sb.from("members").insert(ins)).error;
+      const r = {name:g("name").value.trim(), pct:+g("pct").value || 0, extra:g("extra").checked, active:tr.dataset.active === "1", sort:i + 1}; if (tr.dataset.id) r.id = tr.dataset.id;
+      return {r, rate:g("rate") ? g("rate").value : null}; }).filter(x => x.r.name);
+    const ins = rows.filter(x => !x.r.id), upd = rows.filter(x => x.r.id); let err = null;
+    if (upd.length) err = (await sb.from("members").upsert(upd.map(x => x.r))).error;
+    if (!err && ins.length) { const res = await sb.from("members").insert(ins.map(x => x.r)).select(); err = res.error; if (!err) ins.forEach((x, k) => x.r.id = res.data?.[k]?.id); }
+    if (!err && ref.ratesReady) { const rr = rows.filter(x => x.r.id && x.rate !== null && x.rate !== "").map(x => ({member_id:x.r.id, hourly_rate:+x.rate || 0}));
+      if (rr.length) err = (await sb.from("member_rates").upsert(rr)).error; }
     $("memMsg").textContent = err ? err.message : "Saved. Phones pick it up next time they open the app."; if (!err) renderSetup(); };
   if (ref.typesReady) {
   $("bkSel").onchange = e => { selBook = e.target.value; renderSetup(); };
@@ -611,6 +638,7 @@ async function renderSetup() {
   $("savePrices").onclick = async () => {
     const bv = {name:$("bk-name").value.trim() || bk.name, form:$("bk-form").value, crew_pct:$("bk-crew").value === "" ? null : +$("bk-crew").value, retainer_pct:$("bk-ret").value === "" ? null : +$("bk-ret").value, active:$("bk-active").checked};
     if (rulesReady()) { bv.day_deduct = $("bk-day").value === "" ? null : +$("bk-day").value; bv.split_mode = $("bk-mode").value || null; }
+    if (ref.ratesReady) bv.pay_mode = $("bk-pay").value || null;
     let {error} = await sb.from("price_books").update(bv).eq("id", selBook);
     if (!error) { const rows = [...$("priceRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`).value; const old = bookPrices.find(p => p.id === tr.dataset.prid);
         return {id:tr.dataset.prid, book_id:selBook, code:tr.dataset.code, description:g("description"), unit:g("unit").trim(), price:+g("price") || 0, sort:old?.sort || 0}; });
@@ -626,6 +654,7 @@ async function renderSetup() {
   $("saveProj").onclick = async () => { const rows = [...$("projRows").children].map(tr => { const g = k => tr.querySelector(`[data-k=${k}]`);
       const r = {number:g("number").value.trim(), name:g("name").value.trim(), city:g("city").value.trim(), book_id:g("book_id").value, active:tr.dataset.active !== "0"};
       if (rulesReady()) { for (const k of ["crew_pct", "retainer_pct", "day_deduct"]) r[k] = g(k).value === "" ? null : +g(k).value; r.split_mode = g("split_mode").value || null; }
+      if (ref.ratesReady) r.pay_mode = g("pay_mode").value || null;
       if (assignReady) { const ids = [...g("crew_ids").querySelectorAll("input:checked")].map(x => x.value); r.crew_ids = ids.length ? ids : null; }
       if (tr.dataset.id) r.id = tr.dataset.id; return r; }).filter(r => r.number);
     const ins = rows.filter(r => !r.id), upd = rows.filter(r => r.id); let err = null;

@@ -16,7 +16,7 @@ Money rules (change them under Setup):
 
 ### 1. Database (Supabase, free)
 1. Go to supabase.com, sign up, and click **New project**. Pick any name and a strong database password, and the region closest to you.
-2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql`, `supabase/004_companies.sql`, `supabase/005_payment_access.sql` and `supabase/006_project_crews.sql`, in that order.
+2. When it's ready, open **SQL Editor → New query**, paste everything from `supabase/schema.sql`, and press **Run**. You should see "Success". Then do the same with `supabase/002_project_types.sql`, `supabase/003_project_money_rules.sql`, `supabase/004_companies.sql`, `supabase/005_payment_access.sql`, `supabase/006_project_crews.sql` and `supabase/007_hourly_pay.sql`, in that order.
 3. Open **Project Settings → API**. Copy the **Project URL** and the **anon public** key.
 4. Put them into `config.js`:
    ```js
@@ -91,3 +91,6 @@ Open the app link in Chrome or Edge on the office computer and click the **Insta
 
 ## Which crews see which projects (update 6)
 Under **Setup → Projects**, the **Crews who can use it** column lists your crew logins. Tick the crews for a project and save. Leave all unticked and every crew can use it. Crews only ever see projects open to them in the Project # list, can only save tickets for a listed project, and only see tickets they created themselves. The office sees everything.
+
+## Hourly pay (update 7)
+Each project (or project type) has **Crew paid by**: *Production %* (the crew pool, as before) or *Hourly*. Set hourly rates per person in **Setup → Crew list** (only the office can see them). On an hourly project, the ticket's Who worked list asks for each person's hours, and Pay = hours × rate. The $/day deduction applies only to production-% tickets. Company = billed − retainer − crew pay.
