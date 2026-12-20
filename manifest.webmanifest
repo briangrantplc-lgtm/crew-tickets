@@ -1,7 +1,7 @@
 {
-  "name": "Lineworx",
-  "short_name": "Lineworx",
-  "description": "Lineworx: daily crew tickets, weekly billing and crew pay",
+  "name": "LineworX",
+  "short_name": "LineworX",
+  "description": "LineworX: daily crew tickets, weekly billing and crew pay",
   "start_url": "./#ticket",
   "scope": "./",
   "display": "standalone",

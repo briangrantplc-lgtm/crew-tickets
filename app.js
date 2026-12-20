@@ -1,4 +1,4 @@
-// Lineworx: daily tickets for crews, weekly billing and crew pay for the office.
+// LineworX: daily tickets for crews, weekly billing and crew pay for the office.
 // Plain JavaScript, no build step. Data lives in Supabase (see supabase/schema.sql).
 {
 const CFG = window.APP_CONFIG || {};
