@@ -216,6 +216,9 @@ drop policy if exists "office uploads prints" on storage.objects;
 create policy "office uploads prints" on storage.objects for insert to authenticated
   with check (bucket_id = 'prints' and public.is_office() and public.company_ok()
     and (storage.foldername(name))[1] = public.my_company()::text and public.can_open_project(((storage.foldername(name))[2])::uuid));
+drop policy if exists "office deletes print files" on storage.objects;
+create policy "office deletes print files" on storage.objects for delete to authenticated
+  using (bucket_id = 'prints' and public.is_office() and (storage.foldername(name))[1] = public.my_company()::text);
 -- The weekly billing template holds rates. Path: <company>/<file>
 drop policy if exists "office reads billing files" on storage.objects;
 create policy "office reads billing files" on storage.objects for select to authenticated

@@ -71,6 +71,35 @@ drop trigger if exists ticket_week_lock on public.tickets;
 -- Triggers run in name order: this one comes after ticket_strip_money.
 create trigger ticket_week_lock before insert or update or delete on public.tickets for each row execute function public.ticket_week_lock();
 
+-- ---------- deleting a print ----------
+-- A print takes its footage and that footage's billing with it. The locked weeks it has work in, first days, office only:
+create or replace function public.print_locked_weeks(p uuid) returns setof date
+language sql stable security definer set search_path = public as $$
+  with pr as (select company_id from prints where id = p and company_id = my_company() and is_office()),
+    h as (select kind, data, at from billing_history where print_id = p),
+    days as (
+      -- Pins and cables only bill once footage is entered on them.
+      select (at at time zone 'America/New_York')::date as d from h where at >= (select min(at) from h where kind = 'entries')
+      union select (data->>'work_date')::date from h where kind = 'entries')
+  select distinct week_of(pr.company_id, d) from pr, days where week_locked(pr.company_id, d) order by 1;
+$$;
+create or replace function public.print_delete_lock() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare w date;
+begin
+  -- The SQL editor, and a print that goes because its whole project or company does.
+  if auth.uid() is null or pg_trigger_depth() > 1 then return old; end if;
+  select min(x) into w from print_locked_weeks(old.id) x;
+  if w is not null then
+    raise exception 'This print has work in the week of %, which is locked. Unlock that week first', to_char(w, 'Mon FMDD') using errcode = 'P0L01';
+  end if;
+  return old;
+end $$;
+revoke execute on function public.print_locked_weeks(uuid), public.print_delete_lock() from public, anon, authenticated;
+grant execute on function public.print_locked_weeks(uuid) to authenticated;
+drop trigger if exists print_delete_lock on public.prints;
+create trigger print_delete_lock before delete on public.prints for each row execute function public.print_delete_lock();
+
 -- ---------- money rules ----------
 create or replace function public.money_rules(c uuid) returns jsonb
 language sql stable security definer set search_path = public as $$

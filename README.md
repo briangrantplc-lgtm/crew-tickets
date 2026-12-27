@@ -107,6 +107,7 @@ Run `supabase/008_prices_office_only.sql`, `009_prints.sql` and `010_week_lock.s
 - **$ off per day** is each project's own amount, taken once a day per project. Crews on the same project that day share it. A crew that works two projects in a day is charged half of each if they billed the same on both, or in proportion to what they billed.
 - **Weeks lock** when they end (midnight Eastern). The office can press **Unlock to fix a mistake** under Billing or Pay; it locks again after 24 hours or with **Lock again now**. The week keeps the money rules it ended with unless the office picks **Use today's pay rules for this week**.
 - **Corrections on a print** for a locked week bill as a difference in the current week. Made while that week is unlocked, they bill in that week.
+- **Deleting a print** (office only) is under Prints, next to each print. Its pins, markups and footage go with it, and the footage comes off open weeks' tickets. A print with work in a locked week can't be deleted until that week is unlocked.
 - **Logins:** Setup, People with access, Add a person or crew. Usernames work without an email address.
 
 The source of the Prints section is `prints-src/`. After changing it, run `npm ci && npm run build` there; it writes `prints/`, which is what the site serves. Never edit `prints/` by hand.

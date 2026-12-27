@@ -22,6 +22,8 @@ input { border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; min-heig
 .row button { white-space: nowrap; }
 .list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .list button { width: 100%; text-align: left; display: flex; justify-content: space-between; gap: 8px; padding: 12px; }
+.list .print { display: flex; gap: 6px; }
+.list .print .danger { width: auto; flex: none; }
 .job { max-width: none; }
 .jobhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .jobhead b { flex: 1; }

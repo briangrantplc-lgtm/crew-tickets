@@ -6,6 +6,9 @@ import { keepCopy, readCopy } from '../lib/store'
 import type { Job, Print } from '../lib/types'
 import Report from './Report'
 
+const added = (p: Print) => new Date(p.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+
 type Listed = { jobs: Job[]; prints: Print[] }
 
 /** The LineworX projects this person can use, with their prints. The office adds prints and opens footage reports. */
@@ -49,6 +52,31 @@ export default function Projects({ office, companyId, onOpen }: { office: boolea
     } catch (err) { setMsg(`Couldn't add the print: ${(err as Error).message}`) } finally { setBusy(null) }
   }
 
+  /** Two uploads of the same print look alike in the list, so say what is on this one before it goes. */
+  async function remove(p: Print, j: Job) {
+    setBusy(p.id); setMsg(null)
+    try {
+      const count = (table: string) => supabase.from(table).select('id', { count: 'exact', head: true }).eq('print_id', p.id).eq('deleted', false)
+      const [entries, pins, marks, locked] = await Promise.all([count('entries'), count('locations'), count('redlines'), supabase.rpc('print_locked_weeks', { p: p.id })])
+      const bad = [entries, pins, marks, locked].find((r) => r.error)
+      if (bad) throw new Error(navigator.onLine ? bad.error!.message || 'try again' : 'there is no signal')
+      const weeks = (locked.data as string[]).map(shortDay)
+      if (weeks.length) return alert(`"${p.file_name}" has work in ${weeks.length > 1 ? 'locked weeks' : 'a locked week'} (week of ${weeks.join(', ')}), so it can't be deleted.\n\nIf it really should go, unlock ${weeks.length > 1 ? 'those weeks' : 'that week'} under Billing first. Its footage then comes off that week's bill.`)
+      const n = (c: number | null, one: string, many: string) => (c ? [`${c} ${c === 1 ? one : many}`] : [])
+      const on = [...n(entries.count, 'footage entry', 'footage entries'), ...n(pins.count, 'pin', 'pins'), ...n(marks.count, 'redline markup', 'redline markups')]
+      const what = `"${p.file_name}", added ${added(p)}, on project ${j.number}`
+      if (!confirm(on.length
+        ? `Delete ${what}?\n\nWARNING: this print has ${on.join(', ')} on it. All of it is deleted too, for everyone${entries.count ? ', and its footage comes off the tickets and billing' : ''}. This can't be undone.`
+        : `Delete ${what}?\n\nNothing has been entered on it. This can't be undone.`)) return
+      const { data, error } = await supabase.from('prints').delete().eq('id', p.id).select('id')
+      if (error) throw error
+      if (!data.length) throw new Error('it was already deleted, or this login is not allowed to')
+      // The print is gone at this point; a file left behind shows nowhere.
+      const file = await supabase.storage.from('prints').remove([p.storage_path])
+      if (file.error) console.warn('print file not removed', file.error.message)
+    } catch (err) { setMsg(`Couldn't delete the print: ${(err as Error).message}`); return } finally { setBusy(null); load() }
+  }
+
   const card = (j: Job) => {
     const prints = list!.prints.filter((p) => p.project_id === j.id)
     return (
@@ -64,7 +92,10 @@ export default function Projects({ office, companyId, onOpen }: { office: boolea
           </>}
         </div>
         <ul className="list">
-          {prints.map((p) => <li key={p.id}><button onClick={() => onOpen(p, j)}>{p.file_name}<span className="muted">{p.page_count} pages</span></button></li>)}
+          {prints.map((p) => <li key={p.id} className="print">
+            <button onClick={() => onOpen(p, j)}>{p.file_name}<span className="muted">{p.page_count} pages{office && ` · added ${added(p)}`}</span></button>
+            {office && <button className="danger" disabled={!!busy} onClick={() => remove(p, j)} aria-label={`Delete ${p.file_name}`}>{busy === p.id ? '…' : 'Delete'}</button>}
+          </li>)}
           {!prints.length && <li className="muted">No prints yet.</li>}
         </ul>
       </div>

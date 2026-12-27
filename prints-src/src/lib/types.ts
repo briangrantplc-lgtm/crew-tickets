@@ -1,6 +1,6 @@
 /** A LineworX project. */
 export type Job = { id: string; company_id: string; number: string; name: string | null; city: string | null; active: boolean }
-export type Print = { id: string; project_id: string; file_name: string; storage_path: string; page_count: number | null }
+export type Print = { id: string; project_id: string; file_name: string; storage_path: string; page_count: number | null; created_at: string }
 
 export type MarkKind = 'pen' | 'line' | 'arrow' | 'cloud' | 'strike' | 'text'
 export type Tool = 'pan' | MarkKind | 'pole' | 'terminal' | 'splice' | 'run' | 'teach'
