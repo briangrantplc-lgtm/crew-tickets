@@ -24,6 +24,7 @@
   <nav id="nav" hidden>
     <a href="#ticket">Ticket</a>
     <a href="#mine">List</a>
+    <a href="prints/" id="printsLink" hidden>Prints</a>
     <a href="#billing" class="office">Billing</a>
     <a href="#pay" class="office">Pay</a>
     <a href="#import" class="office">Import</a>
@@ -45,7 +46,7 @@
         <label id="nameWrap" hidden>Your name<input id="aName" autocomplete="name"></label>
         <label id="coWrap" hidden>Company name<input id="aCo" autocomplete="organization" placeholder="Starts a new company account"></label>
         <p id="coNote" class="note" hidden>This starts a new company with a free trial. Joining a crew that's already set up? Ask the office for an invite link.</p>
-        <label>Email<input id="aEmail" type="email" autocomplete="email" required></label>
+        <label>Username or email<input id="aEmail" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
         <label>Password<input id="aPass" type="password" autocomplete="current-password" minlength="6" required></label>
         <button class="pri wide" type="submit" id="authBtn">Sign in</button>
       </form>
@@ -62,6 +63,7 @@
         <label>New password<input id="npPass" type="password" autocomplete="new-password" minlength="6" required></label>
         <label>Type it again<input id="npPass2" type="password" autocomplete="new-password" minlength="6" required></label>
         <button class="pri wide" type="submit">Save new password</button>
+        <button class="link" type="button" id="npCancel" hidden>Cancel</button>
       </form>
       <p class="msg" id="npMsg"></p>
     </div>
@@ -76,6 +78,7 @@
     <form id="tf" autocomplete="off">
       <div class="card">
         <h2 id="tTitle">Daily ticket</h2>
+        <p class="warn" id="lockNote" hidden></p>
         <div class="g2">
           <label>Crew name<input id="t-crew"></label>
           <label>Date<input id="t-date" type="date" required></label>
@@ -86,6 +89,7 @@
         <label id="bookWrap" hidden>Project type<select id="t-book"></select></label>
       </div>
       <div class="card"><h2>Who worked <small>tap to change</small></h2><p class="note" id="t-whoNote" hidden>This project is paid by the hour. Enter each person's hours.</p><div class="chips" id="t-who"></div></div>
+      <div class="card" id="printCard"><h2>From the prints <small>entered in Prints, added by itself</small></h2><div class="scroll"><table><tbody id="t-printed"></tbody></table></div></div>
       <div class="card ug" id="remCard"><h2>Removal <small>wreck-out runs</small></h2><div id="t-rem"></div><button type="button" class="dash" data-add="rem">+ Add removal run</button></div>
       <div class="card ug"><h2>Reel numbers</h2><div id="t-reels"></div><button type="button" class="dash" id="addReel">+ Add reel</button></div>
       <div class="card ug" id="plaCard"><h2>Placing <small>new cable runs</small></h2><div id="t-pla"></div><button type="button" class="dash" data-add="pla">+ Add placing run</button></div>
@@ -112,11 +116,12 @@
   <!-- ===== Ticket list ===== -->
   <section id="v-mine" class="view">
     <div class="card"><h2 id="mineTitle">Tickets</h2><div id="outbox"></div><div id="mineList" class="list"></div></div>
+    <div class="card"><h2>My login</h2><p class="row"><span id="myLogin"></span><button type="button" id="changePw">Change password</button></p></div>
   </section>
 
   <!-- ===== Office ===== -->
-  <section id="v-billing" class="view"><div class="weekbar"><button class="ghost" data-wk="-1" aria-label="Previous week">‹</button><b class="wklabel"></b><button class="ghost" data-wk="1" aria-label="Next week">›</button><button class="ghost" data-wk="0">This week</button><select class="projFilter" aria-label="Project" style="width:auto;flex:1;min-width:160px"><option value="">All projects</option></select></div><div id="billingOut"></div></section>
-  <section id="v-pay" class="view"><div class="weekbar"><button class="ghost" data-wk="-1" aria-label="Previous week">‹</button><b class="wklabel"></b><button class="ghost" data-wk="1" aria-label="Next week">›</button><button class="ghost" data-wk="0">This week</button><select class="projFilter" aria-label="Project" style="width:auto;flex:1;min-width:160px"><option value="">All projects</option></select></div><div id="payOut"></div></section>
+  <section id="v-billing" class="view"><div class="weekbar"><button class="ghost" data-wk="-1" aria-label="Previous week">‹</button><b class="wklabel"></b><button class="ghost" data-wk="1" aria-label="Next week">›</button><button class="ghost" data-wk="0">This week</button><select class="projFilter" aria-label="Project" style="width:auto;flex:1;min-width:160px"><option value="">All projects</option></select></div><div class="card lockbar row" hidden></div><div id="billingOut"></div></section>
+  <section id="v-pay" class="view"><div class="weekbar"><button class="ghost" data-wk="-1" aria-label="Previous week">‹</button><b class="wklabel"></b><button class="ghost" data-wk="1" aria-label="Next week">›</button><button class="ghost" data-wk="0">This week</button><select class="projFilter" aria-label="Project" style="width:auto;flex:1;min-width:160px"><option value="">All projects</option></select></div><div class="card lockbar row" hidden></div><div id="payOut"></div></section>
   <section id="v-setup" class="view"><div id="setupOut"></div></section>
 
   <section id="v-import" class="view">
