@@ -5,7 +5,9 @@ import { CALLOUT, layoutPage } from './callouts'
 import { STROKE, arrowHead, bbox, rectOf } from './shapes'
 import { changeLabel } from '../components/ChangeDialog'
 
-type Meta = { jobName: string; jobNumber: string | null; fileName: string }
+type Meta = { jobName: string; jobNumber: string | null; fileName: string; printId: string }
+/** Says which print a redlined PDF came from, so uploading it again updates that print (readRedline.ts). */
+export const PRINT_TAG = 'lineworx-print:'
 
 /** Polylines (in viewport units) that trace a cloud's scallops, matching cloudPath() on screen. */
 function cloudLines(a: Pt, b: Pt, r = 9): Pt[] {
@@ -112,6 +114,7 @@ export async function buildRedlinedPdf(original: ArrayBuffer, doc: PDFDocumentPr
   if (changes.length) appendLog(pdf, changes, numbers, meta, font, bold, rgb)
   pdf.setTitle(`${meta.jobName} as-built redlines`)
   pdf.setProducer('LineworX')
+  pdf.setKeywords([PRINT_TAG + meta.printId])
   const bytes = await pdf.save()
   return new Blob([bytes as BlobPart], { type: 'application/pdf' })
 }

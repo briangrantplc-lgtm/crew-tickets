@@ -5,19 +5,38 @@ import { useRefresh } from '../lib/live'
 import { keepCopy, readCopy } from '../lib/store'
 import type { Job, Print } from '../lib/types'
 import Report from './Report'
+import RedlineReview, { type Upload } from './RedlineReview'
+import { readRedline } from '../lib/readRedline'
 
 const added = (p: Print) => new Date(p.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
+/** Stores a PDF for a project. Gives back its path. */
+export async function storePdf(companyId: string, projectId: string, name: string, file: Blob): Promise<string> {
+  const path = `${companyId}/${projectId}/${Date.now()}_${name.replace(/[^\w.-]+/g, '_')}`
+  const up = await supabase.storage.from('prints').upload(path, file, { contentType: 'application/pdf' })
+  if (up.error) throw up.error
+  return path
+}
+/** Puts a PDF in a project. Gives back the new print. */
+export async function addPrint(companyId: string, projectId: string, name: string, file: Blob, pages: number): Promise<Print> {
+  const path = await storePdf(companyId, projectId, name, file)
+  const { data, error } = await supabase.from('prints').insert({ project_id: projectId, file_name: name, storage_path: path, page_count: pages }).select().single()
+  if (error) { await supabase.storage.from('prints').remove([path]); throw error }
+  return data as Print
+}
+
 type Listed = { jobs: Job[]; prints: Print[] }
 
 /** The LineworX projects this person can use, with their prints. The office adds prints and opens footage reports. */
-export default function Projects({ office, companyId, onOpen }: { office: boolean; companyId: string; onOpen: (p: Print, j: Job) => void }) {
+export default function Projects({ office, companyId, me, onOpen }: { office: boolean; companyId: string; me: { id: string; name: string }; onOpen: (p: Print, j: Job) => void }) {
   const [list, setList] = useState<Listed | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [report, setReport] = useState<Job | null>(null)
   const [find, setFind] = useState('')
+  const [redline, setRedline] = useState<Upload | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     // Crews can't read the projects table, because it also holds the money rules.
@@ -40,14 +59,13 @@ export default function Projects({ office, companyId, onOpen }: { office: boolea
   useRefresh(load)
 
   async function upload(job: Job, file: File) {
-    setBusy(job.id); setMsg(null)
+    setBusy(job.id); setMsg(null); setSaved(null)
     try {
       const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise
-      const path = `${companyId}/${job.id}/${Date.now()}_${file.name.replace(/[^\w.-]+/g, '_')}`
-      const up = await supabase.storage.from('prints').upload(path, file, { contentType: 'application/pdf' })
-      if (up.error) throw up.error
-      const { error } = await supabase.from('prints').insert({ project_id: job.id, file_name: file.name, storage_path: path, page_count: doc.numPages })
-      if (error) throw error
+      // A completed redline has the footage on it already: check it over first, then it goes to billing.
+      const read = await readRedline(await file.arrayBuffer(), doc).catch((e) => { console.warn('redline not read', e); return null })
+      if (read) return setRedline({ job, file, doc, read })
+      await addPrint(companyId, job.id, file.name, file, doc.numPages)
       await load()
     } catch (err) { setMsg(`Couldn't add the print: ${(err as Error).message}`) } finally { setBusy(null) }
   }
@@ -85,7 +103,7 @@ export default function Projects({ office, companyId, onOpen }: { office: boolea
           <b>{j.number}{j.name && ` · ${j.name}`}{j.city && <span className="muted"> {j.city}</span>}</b>
           {office && <>
             {prints.length > 0 && <button onClick={() => setReport(j)}>Footage report</button>}
-            <label className="upload" data-busy={busy === j.id || undefined}>{busy === j.id ? 'Uploading…' : 'Add print (PDF)'}
+            <label className="upload" data-busy={busy === j.id || undefined}>{busy === j.id ? 'Reading…' : 'Add print or redline (PDF)'}
               <input type="file" accept="application/pdf" hidden disabled={!!busy}
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(j, f); e.target.value = '' }} />
             </label>
@@ -110,10 +128,13 @@ export default function Projects({ office, companyId, onOpen }: { office: boolea
       <h2>Projects</h2>
       {list.jobs.length > 6 && <input placeholder="Find a project" aria-label="Find a project" value={find} onChange={(e) => setFind(e.target.value)} />}
       {msg && <p className="msg">{msg}</p>}
+      {saved && <p className="done" role="status">{saved} <a href="../#billing">Open Billing</a></p>}
       {on.map(card)}
       {!on.length && <p className="muted">{office ? 'No projects yet. Add them in LineworX under Setup, then come back to add prints.' : 'No projects yet. Ask the office to put you on one.'}</p>}
       {done.length > 0 && <details className="members"><summary>Removed projects ({done.length})</summary>
         <p className="muted small">Finished jobs. Only the office can open their prints.</p>{done.map(card)}</details>}
+      {redline && <RedlineReview up={redline} companyId={companyId} me={me} prints={list.prints.filter((p) => p.project_id === redline.job.id)}
+        onClose={(said) => { setRedline(null); setSaved(said ?? null); load() }} />}
       {report && <Report job={report} onClose={() => setReport(null)} />}
     </div>
   )

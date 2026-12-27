@@ -106,7 +106,7 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
     ;(async () => {
       try {
         const cache = 'caches' in window ? await caches.open('prints') : null
-        const key = `/print-cache/${print.id}`
+        const key = `/print-cache/${print.storage_path}`
         let buf: ArrayBuffer | null = null
         const hit = await cache?.match(key)
         if (hit) buf = await hit.arrayBuffer()
@@ -370,7 +370,7 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
   async function exportPdf() {
     if (!original.current || !doc) throw new Error('The print is still loading.')
     const blob = await buildRedlinedPdf(original.current, doc, redlines, changes.rows, numbers, locs.rows, entries.rows,
-      { jobName: job.name || 'Project', jobNumber: job.number, fileName: print.file_name })
+      { jobName: job.name || 'Project', jobNumber: job.number, fileName: print.file_name, printId: print.id })
     download(blob, `${baseName}_REDLINE.pdf`)
   }
 

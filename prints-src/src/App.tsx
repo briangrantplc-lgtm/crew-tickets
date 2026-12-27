@@ -45,7 +45,7 @@ export default function App() {
       <header className="top">
         <a href={HOME}>‹ LineworX</a><b>Prints</b><span className="who">{me.name}</span>
       </header>
-      <Projects office={me.office} companyId={me.company_id} onOpen={(print, job) => setView({ print, job })} />
+      <Projects office={me.office} companyId={me.company_id} me={me} onOpen={(print, job) => setView({ print, job })} />
     </div>
   )
 }
