@@ -8,8 +8,8 @@ window.APP_CONFIG = location.hostname === LIVE_HOST ? {
   SUPABASE_URL: "https://yapwilufdkgwplkzrsvp.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_NbXjYhiTN1SJCXi8M0aIxA_4trsiDWe"
 } : {
-  SUPABASE_URL: "",  // the test database, once there is one
-  SUPABASE_ANON_KEY: "",
+  SUPABASE_URL: "https://endchpdyytquizhnlwlb.supabase.co",  // "LineworX TEST COPY" in Supabase
+  SUPABASE_ANON_KEY: "sb_publishable_Tz73DvPfBBy_4LLm1HUzew_WWuVlDtR",
   TEST: true
 };
 if (window.APP_CONFIG.TEST) addEventListener("DOMContentLoaded", () => {
