@@ -24,13 +24,17 @@ export default function App() {
   useEffect(() => { if (session === null) location.replace(HOME) }, [session])
   useEffect(() => {
     if (!uid) return
+    type Row = { id: string; name: string | null; role: string; approved: boolean; company_id: string }
+    const use = (p: Row) => p.approved ? setMe({ id: p.id, name: p.name ?? 'Me', office: p.role === 'office', company_id: p.company_id }) : location.replace(HOME)
+    // LineworX keeps the last profile it saw: start with that, so there's no wait when there's no signal.
+    let kept: Row | null = null
+    try { kept = JSON.parse(localStorage.getItem('ct-profile') ?? 'null') } catch { /* unreadable */ }
+    if (kept?.id === uid && kept.approved) use(kept)
+    else kept = null
     supabase.from('profiles').select('id,name,role,approved,company_id').eq('id', uid).maybeSingle().then(({ data, error }) => {
-      let p = data
-      // No signal: LineworX keeps the last one it saw.
-      if (error) try { const kept = JSON.parse(localStorage.getItem('ct-profile') ?? 'null'); p = kept?.id === uid ? kept : null } catch { /* unreadable */ }
-      if (!p) return setMsg(error ? 'No signal. Open LineworX once with signal first.' : 'This login has no access. Ask the office.')
-      if (!p.approved) return location.replace(HOME)
-      setMe({ id: p.id, name: p.name ?? 'Me', office: p.role === 'office', company_id: p.company_id })
+      if (data) use(data as Row)
+      else if (!error) { setMe(null); setMsg('This login has no access. Ask the office.') }
+      else if (!kept) setMsg('No signal. Open LineworX once with signal first.')
     })
   }, [uid])
 

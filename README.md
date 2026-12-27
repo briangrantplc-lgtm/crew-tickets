@@ -8,7 +8,7 @@ An installable phone/tablet app for underground crews and the office:
 Money rules (change them under Setup):
 - Work week runs Sunday to Saturday.
 - Retainer = 6.5% of billed.
-- Crew pool = 30% of billed (before retainer) minus $350 for each day worked. If two jobs are worked the same day, the $350 is split between them by what each billed.
+- Crew pool = 30% of billed (before retainer) minus $350 for each day worked. Each project can set its own amount, and each project worked that day takes its own (see Prints, below).
 - Company = billed − retainer − crew pool.
 - Crew pool is split by each person's share % among the people checked on each ticket (or evenly, or the other options under Setup).
 
@@ -97,3 +97,16 @@ Each project (or project type) has **Crew paid by**: *Production %* (the crew po
 
 ## Import a rate sheet
 The office **Import** tab reads a customer's price list (Excel .xlsx, CSV, or a PDF with real text, not a scan), finds each code, description, unit and pay rate, and shows them in a table to check and fix before saving. Save them as a new project type, or into an existing one (optionally updating prices for codes it already has). Libraries: `vendor/read-excel-file.min.js` (MIT) and `vendor/pdfjs/` (pdf.js, Apache-2.0), loaded only when the Import tab is used.
+
+## Prints, locked weeks and office-made logins (updates 8 to 10)
+Run `supabase/008_prices_office_only.sql`, `009_prints.sql` and `010_week_lock.sql` in that order, after the new app files are online. Then make an Edge Function named `crew-logins` from `supabase/functions/crew-logins/index.ts`.
+
+- **Prints** is the print reading and redlining section. It uses the same sign-in and the same projects. The office adds a project's PDF there; crews who can use the project can open it.
+- **Print work goes on tickets by itself.** When the office opens Billing, Pay or List, finished cable and terminals are added to that crew's ticket for that day and project, or to a new ticket if there is none. They are priced from the project's type, so that type needs the FP codes (Import reads them from the billing template).
+- **Prices are office only.** The database never sends prices, money rules or pay to a crew login.
+- **$ off per day** is each project's own amount, taken once a day per project. Crews on the same project that day share it. A crew that works two projects in a day is charged half of each if they billed the same on both, or in proportion to what they billed.
+- **Weeks lock** when they end (midnight Eastern). The office can press **Unlock to fix a mistake** under Billing or Pay; it locks again after 24 hours or with **Lock again now**. The week keeps the money rules it ended with unless the office picks **Use today's pay rules for this week**.
+- **Corrections on a print** for a locked week bill as a difference in the current week. Made while that week is unlocked, they bill in that week.
+- **Logins:** Setup, People with access, Add a person or crew. Usernames work without an email address.
+
+The source of the Prints section is `prints-src/`. After changing it, run `npm ci && npm run build` there; it writes `prints/`, which is what the site serves. Never edit `prints/` by hand.

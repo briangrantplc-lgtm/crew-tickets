@@ -866,12 +866,20 @@ async function rowsFromPDF(file) {
   }
   return out;
 }
+// The weekly billing template: week sheets start with "Date" and "Codes", and the rate list is in columns J, K, R and S of another sheet.
+function templateRates(sheets) {
+  const is = (v, w) => String(v ?? "").trim().toLowerCase() === w;
+  if (!sheets.some(d => is(d[0]?.[0], "date") && is(d[1]?.[0], "codes"))) return null;
+  const lists = sheets.map(d => d.filter(r => isCode(r[9]) && typeof r[17] === "number").map(r => [r[9], r[10], r[18], r[17]])).sort((a, b) => b.length - a.length);
+  return lists[0].length ? [["Code", "Description", "Unit", "Price"], ...lists[0]] : null;
+}
 async function readRows(file) {
   const ext = file.name.toLowerCase().split(".").pop();
   if (ext === "csv" || ext === "txt") return parseCSV(await file.text());
   if (ext === "pdf") return rowsFromPDF(file);
   if (ext === "xlsx") { if (!window.readXlsxFile) await loadScript("vendor/read-excel-file.min.js");
-    const sheets = await window.readXlsxFile(file, {worker:false}); return (Array.isArray(sheets) && sheets[0] && sheets[0].data ? sheets.flatMap(s => s.data) : sheets); }
+    const sheets = await window.readXlsxFile(file, {worker:false}); if (!(Array.isArray(sheets) && sheets[0] && sheets[0].data)) return sheets;
+    return templateRates(sheets.map(s => s.data)) || sheets.flatMap(s => s.data); }
   if (ext === "xls") throw new Error("Old .xls files can't be read. In Excel, use File → Save As → Excel Workbook (.xlsx), then pick that file.");
   throw new Error("Pick an .xlsx, .csv or .pdf file.");
 }
