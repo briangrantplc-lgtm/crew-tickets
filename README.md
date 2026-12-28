@@ -95,6 +95,8 @@ Under **Setup → Projects**, the **Crews who can use it** column lists your cre
 ## Hourly pay (update 7)
 Each project (or project type) has **Crew paid by**: *Production %* (the crew pool, as before) or *Hourly*. Set hourly rates per person in **Setup → Crew list** (only the office can see them). On an hourly project, the ticket's Who worked list asks for each person's hours, and Pay = hours × rate. The $/day deduction applies only to production-% tickets. Company = billed − retainer − crew pay.
 
+**Hours for print work (update 11, `supabase/011_print_hours.sql`, run after 010):** when a crew enters footage on a print of an hourly project, that day needs hours too. The print shows a reminder, and leaving it asks if they are done for the day. Once the day is over (4 in the morning Eastern) that login can't use anything in LineworX or Prints until the hours are saved. This also holds with no signal. Hours from anyone on the same crew count, and the office is never stopped. A week that has locked is not asked for, because crews can't add to it; the office fills it in. The rules are in `hours.js`, used by both parts of the app; after changing it, build `prints-src/` again.
+
 ## Import a rate sheet
 The office **Import** tab reads a customer's price list (Excel .xlsx, CSV, or a PDF with real text, not a scan), finds each code, description, unit and pay rate, and shows them in a table to check and fix before saving. Save them as a new project type, or into an existing one (optionally updating prices for codes it already has). Libraries: `vendor/read-excel-file.min.js` (MIT) and `vendor/pdfjs/` (pdf.js, Apache-2.0), loaded only when the Import tab is used.
 
