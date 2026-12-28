@@ -15,7 +15,7 @@ const fmtDay = s => parse(s).toLocaleDateString("en-US", {weekday:"short", month
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }  // false: this device is out of storage
 };
 
 // ---------- state ----------
@@ -24,7 +24,7 @@ let ref = store.get("ct-ref", {settings:null, members:[], prices:[], books:[], p
 ref.books ||= []; ref.projects ||= [];
 let outbox = store.get("ct-outbox", {});   // tickets saved on this device, not yet sent
 let outboxBy = store.get("ct-outbox-by", {}); // which signed-in person saved each waiting ticket
-const saveOutbox = () => { store.set("ct-outbox", outbox); store.set("ct-outbox-by", outboxBy); };
+const saveOutbox = () => store.set("ct-outbox", outbox) && store.set("ct-outbox-by", outboxBy);
 const mine = id => !outboxBy[id] || !user || outboxBy[id] === user.id;
 const waitingCount = () => Object.keys(outbox).filter(mine).length;
 let T = null;                               // ticket being edited
@@ -37,9 +37,15 @@ const bookOf = id => ref.books.find(b => b.id === id) || books()[0] || {id:null,
 const P = bookId => Object.fromEntries(ref.prices.filter(p => !p.book_id || !bookId || p.book_id === bookId).map(p => [p.code, p]));
 const numOr = (v, d) => v === null || v === undefined || v === "" ? d : +v;
 // Money rules: a project's own value, else its project type's, else the main setting.
-const projOf = t => ref.projects.find(p => String(p.number).toLowerCase() === String(t.job || "").trim().toLowerCase());
+const byNumber = (list, t) => list.find(p => String(p.number).toLowerCase() === String(t.job || "").trim().toLowerCase());
+const projOf = t => byNumber(ref.projects, t);
+// A finished week is worked out by the rules it had when it ended (database update 10), whatever Setup says today.
+let weekRules = null, frozen = null;   // the shown week's own rules; frozen = weekRules only while that week is being drawn
+const byRules = fn => (...a) => { frozen = weekRules; try { return fn(...a); } finally { frozen = null; } };
+const MS = () => (frozen && frozen.settings) || S();
+const payMembers = () => frozen ? ref.members.map(m => ({...m, ...frozen.members.find(x => x.id === m.id)})) : ref.members;
 const blankish = v => v === null || v === undefined || v === "";
-const rule = (t, k) => { const p = projOf(t) || {}, b = bookOf(t.book_id); for (const v of [p[k], b[k]]) if (!blankish(v)) return k === "split_mode" || k === "pay_mode" ? v : +v; return S()[k]; };
+const rule = (t, k) => { const p = (frozen ? byNumber(frozen.projects, t) : projOf(t)) || {}, b = (frozen && frozen.books.find(x => x.id === t.book_id)) || bookOf(t.book_id); for (const v of [p[k], b[k]]) if (!blankish(v)) return k === "split_mode" || k === "pay_mode" ? v : +v; return MS()[k]; };
 const crewPctOf = t => rule(t, "crew_pct");
 const retPctOf = t => rule(t, "retainer_pct");
 const rulesReady = () => ref.books.length > 0 && "day_deduct" in ref.books[0];
@@ -49,7 +55,7 @@ const activeMembers = () => ref.members.filter(m => m.active).sort((a, b) => a.s
 const isOffice = () => profile && profile.role === "office" && profile.approved;
 // Hourly pay: a project (or its type) can pay crews by the hour instead of a % of production.
 const hourly = t => rule(t, "pay_mode") === "hourly";
-const rateOf = id => +((ref.rates || {})[id]) || 0;
+const rateOf = id => +((frozen ? frozen.rates : ref.rates || {})[id]) || 0;
 const mhOf = t => (t.detail ? t.detail.mh : t.mh) || {};
 const hrsOf = (t, id) => +mhOf(t)[id] || 0;
 const CODES = {rem:[["V317","≤900 pair"],["V318",">900 pair"],["V319","Add'l simult."]], pla:[["V301","Open conduit"],["V303","Simultaneous"],["V302","Occupied"],["V304","Pull tape"]]};
@@ -66,6 +72,7 @@ function route() {
   if (!user) return show("login");
   if (recovering) return show("newpass");
   if (!profile || !profile.approved) return show("pending");
+  if (needHours()) { show("ticket"); return renderTicket(); }
   let v = (location.hash || "#ticket").slice(1);
   const officeOnly = ["billing", "pay", "setup", "import"];
   if (!["ticket", "mine", ...officeOnly].includes(v) || (officeOnly.includes(v) && !isOffice())) v = "ticket";
@@ -77,6 +84,11 @@ function route() {
   if (v === "import") renderImport();
 }
 addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !user || !profile?.approved || isOffice() || hoursFor) return;
+  await Hours.refresh(sb, user.id);
+  if (!hoursFor && Hours.overdue(user.id).length) route();
+});
 function setNet() { const n = waitingCount(); $("net").textContent = (navigator.onLine ? "Online" : "Offline") + (n ? " · " + n + " waiting to send" : ""); }
 addEventListener("online", () => { setNet(); flush(); });
 addEventListener("offline", setNet);
@@ -87,6 +99,13 @@ function ask(text, yes) {
 }
 
 // ---------- sign in ----------
+// The office can hand out plain usernames. The database only knows emails, so a username is stored with this
+// ending, which can never be a real address.
+const USERNAME_END = "@crew.invalid";
+const loginToEmail = v => { v = String(v).toLowerCase().replace(/\s+/g, ""); return v.includes("@") ? v : v + USERNAME_END; };
+const emailToLogin = v => String(v || "").endsWith(USERNAME_END) ? v.slice(0, -USERNAME_END.length) : v || "";
+const WORDS = "amber anchor apple arrow badger barrel beacon birch bison bridge brook canyon cedar cider clover cobalt comet copper coral eagle ember falcon fern forest garnet ginger granite harbor hazel hickory ivory jasper juniper lantern laurel lemon maple marble meadow nickel ocean olive orbit otter pebble pepper pine planet prairie quartz raven river rocket saddle silver spruce summit timber tulip velvet walnut willow".split(" ");
+const suggestPassword = () => { const [a, b, n] = crypto.getRandomValues(new Uint32Array(3)); return WORDS[a % WORDS.length] + "-" + WORDS[b % WORDS.length] + "-" + (1000 + n % 9000); };
 let signup = false;
 // An invite link looks like https://…/crew-tickets/?invite=abc123 and joins that company.
 const qs = new URLSearchParams(location.search);
@@ -109,7 +128,8 @@ $("authSwap").onclick = () => { signup = !signup; authFields(); $("authTitle").t
   $("authBtn").textContent = signup ? "Create account" : "Sign in"; $("authSwap").textContent = signup ? "Have an account? Sign in" : "New here? Create an account"; $("authMsg").textContent = ""; };
 $("authForm").onsubmit = async e => {
   e.preventDefault(); $("authMsg").textContent = "Working…";
-  const email = $("aEmail").value.trim(), password = $("aPass").value;
+  const typed = $("aEmail").value.trim(), password = $("aPass").value, email = loginToEmail(typed);
+  if (signup && !typed.includes("@")) { $("authMsg").textContent = "Use your email address to create an account."; return; }
   const meta = {name:$("aName").value.trim()};
   if (invite) meta.invite = invite; else if ($("aCo").value.trim()) meta.company_name = $("aCo").value.trim();
   const r = signup ? await sb.auth.signUp({email, password, options:{data:meta}})
@@ -119,13 +139,16 @@ $("authForm").onsubmit = async e => {
   if (signup && !r.data.session) { $("authMsg").textContent = "Check your email to confirm your account, then sign in."; return; }
   $("authMsg").textContent = "";
 };
-$("menuBtn").onclick = async () => { if (waitingCount() && !(await ask("Some tickets haven't been sent yet. They'll stay on this device. Sign out anyway?", "Sign out"))) return; await sb.auth.signOut();
+$("menuBtn").onclick = async () => { const printWork = Object.keys(localStorage).some(k => k.startsWith("sync-queue:") && localStorage.getItem(k) !== "[]");
+  if ((waitingCount() || printWork) && !(await ask((printWork ? "Some work on prints" : "Some tickets") + " hasn't been sent yet. It stays on this device. Sign out anyway?", "Sign out"))) return; await sb.auth.signOut();
   // Don't leave one company's crew list and prices on a shared tablet.
-  for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-company"]) localStorage.removeItem(k);
-  ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; };
+  for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-draft-held", "ct-company"]) localStorage.removeItem(k);
+  try { indexedDB.deleteDatabase("lineworx-prints"); caches.delete("prints"); } catch (e) {}
+  ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; hoursFor = null; };
 $("recheck").onclick = () => loadProfile();
 $("forgotBtn").onclick = async () => {
   const email = $("aEmail").value.trim();
+  if (email && !email.includes("@")) { $("authMsg").textContent = "Usernames have no email to send a link to. Ask your office for a new password."; return; }
   if (!email) { $("authMsg").textContent = "Type your email address above first, then tap Forgot password again."; $("aEmail").focus(); return; }
   $("authMsg").textContent = "Sending…";
   const {error} = await sb.auth.resetPasswordForEmail(email, {redirectTo:location.origin + location.pathname});
@@ -140,6 +163,7 @@ $("npForm").onsubmit = async e => {
   if (error) { $("npMsg").textContent = error.message; return; }
   recovering = false; $("npMsg").textContent = ""; $("npForm").reset(); history.replaceState(null, "", location.pathname + "#ticket"); route();
 };
+$("npCancel").onclick = () => { recovering = false; $("npForm").reset(); $("npMsg").textContent = ""; route(); };
 
 async function loadProfile() {
   const {data, error} = await sb.from("profiles").select("*").eq("id", user.id).maybeSingle();
@@ -152,29 +176,113 @@ async function loadProfile() {
   } else company = null;
   companyBanner();
   document.body.classList.toggle("is-office", isOffice());
-  $("nav").hidden = !(profile && profile.approved);
+  $("nav").hidden = !(profile && profile.approved); 
   $("mineTitle").textContent = isOffice() ? "All tickets" : "My tickets";
-  if (profile && profile.approved) { await loadRef(); flush(); }
+  if (profile && profile.approved) { await loadRef(); if (!isOffice()) await Hours.refresh(sb, user.id); flush(); }
   route();
 }
 async function loadRef() {
-  const [s, m, p, b, j, rt] = await Promise.all([
+  // Crews get their lists from the database without the money in them (update 8). Before that update, everyone reads the tables.
+  if (!isOffice()) {
+    const {data, error} = await sb.rpc("crew_ref");
+    if (!error && data) {
+      const u = await sb.from("week_unlocks").select("week,closes_at");
+      ref = {...data, typesReady:true, company_id:profile?.company_id || null, merged:!u.error, unlocks:u.data || []};
+      store.set("ct-ref", ref); $("printsLink").hidden = !ref.merged; return;
+    }
+    if (error && !/crew_ref/.test(error.message)) return;  // no signal: keep what this device has
+  }
+  const [s, m, p, b, j, rt, mo, u] = await Promise.all([
     sb.from("settings").select("*").limit(1).maybeSingle(),
     sb.from("members").select("*").order("sort"),
     sb.from("prices").select("*").order("sort"),
     sb.from("price_books").select("*").order("sort"),
     sb.from("projects").select("*").order("number"),
-    isOffice() ? sb.from("member_rates").select("*") : Promise.resolve({error:true})
+    isOffice() ? sb.from("member_rates").select("*") : Promise.resolve({error:true}),
+    isOffice() ? sb.from("ticket_money").select("ticket_id").limit(1) : Promise.resolve({error:true}),
+    sb.from("week_unlocks").select("week,closes_at")
   ]);
   ref.typesReady = !b.error;
   if (!s.error && !m.error && !p.error) { ref = {settings:s.data, members:m.data, prices:p.data, books:b.error ? [] : b.data, projects:j.error ? [] : j.data, typesReady:!b.error, company_id:profile?.company_id || null,
-    ratesReady:!rt.error, rates:rt.error ? {} : Object.fromEntries(rt.data.map(x => [x.member_id, +x.hourly_rate]))}; if (rt.error) delete ref.rates; store.set("ct-ref", ref); }
+    ratesReady:!rt.error, rates:rt.error ? {} : Object.fromEntries(rt.data.map(x => [x.member_id, +x.hourly_rate])), moneyReady:!mo.error, merged:!u.error, unlocks:u.data || []}; if (rt.error) delete ref.rates; store.set("ct-ref", ref); }
+  $("printsLink").hidden = !ref.merged;
 }
+
+// ---------- week lock ----------
+const eastern = new Intl.DateTimeFormat("en-CA", {timeZone:"America/New_York", year:"numeric", month:"2-digit", day:"2-digit"});
+const weekOf = d => ymd(startOfWeek(parse(d)));
+const weekOver = d => ymd(addDays(startOfWeek(parse(d)), 7)) <= eastern.format(new Date());
+const unlockOf = d => (ref.unlocks || []).find(u => u.week === weekOf(d) && new Date(u.closes_at) > new Date());
+const weekLocked = d => !!(ref.merged && d && weekOver(d) && !unlockOf(d));
+
+// ---------- tickets with their money (office) ----------
+// Prices sit in their own table that crews can't read. Work from the prints is added to the ticket's own lines.
+const TCOLS = () => ref.moneyReady ? "*, ticket_money(prices,total)" : "*";
+function withMoney(r) {
+  if (!ref.moneyReady) return {...r, own:r.lines || [], print_lines:r.print_lines || []};
+  const m = r.ticket_money || {prices:{}, total:0}, pr = P(r.book_id), price = l => +m.prices[l.code] || 0;
+  const own = (r.lines || []).map(l => ({...l, price:price(l)}));
+  const print = (r.print_lines || []).map(l => ({...l, price:price(l), description:pr[l.code]?.description || "", unit:pr[l.code]?.unit || "", print:true}));
+  return {...r, total:m.total, own, lines:[...own, ...print]};
+}
+// Work entered on prints goes onto tickets here, before the office looks at them (see prints-src/src/office.ts).
+let printNotes = [], officeKit = null;
+async function officePart() { officeKit ||= await import(new URL("prints/office.js", document.baseURI).href); officeKit.connect(sb, S().week_start); return officeKit; }
+async function syncPrints() {
+  if (!ref.merged || !isOffice()) return;
+  try {
+    const kit = await officePart();
+    const {data:people} = await sb.from("profiles").select("id,name");
+    printNotes = await kit.syncPrintWork(ref.projects, new Map((people || []).map(x => [x.id, x.name])));
+  } catch (e) { console.error(e); printNotes = ["Work from the prints couldn't be added just now, so these numbers may be missing some of it: " + e.message]; }
+}
+
+// ---------- hours for hourly projects ----------
+// Footage on a print of an hourly project needs that day's hours too. Once the day is over, or when the crew says on
+// the print that they are done, the hours are all this screen offers until they are saved (see hours.js).
+let hoursFor = null;  // {project_id, number, date, crew, must}: the day being asked for. must = the day is over
+function needHours() {
+  if (!user || isOffice() || !canSave()) { hoursFor = null; document.body.classList.remove("hours", "hours-only"); return false; }
+  const over = Hours.overdue(user.id)[0], [, project, date] = location.hash.match(/^#hours=([^:]+):(.+)$/) || [];
+  const day = over || Hours.owed(user.id).find(d => d.project_id === project && d.date === date);
+  const same = day && hoursFor && day.project_id === hoursFor.project_id && day.date === hoursFor.date;
+  hoursFor = day ? {...day, must:!!over} : null;
+  document.body.classList.toggle("hours", !!day);
+  if (!same) startHours();
+  document.body.classList.toggle("hours-only", !!(day && T.forHours));
+  return !!day;
+}
+// Opens the ticket for the day in hoursFor, or goes back to the ticket that was being filled in before.
+function startHours() {
+  T ||= store.get("ct-draft", null);
+  const isFor = (t, d) => t && t.date === d.date && t.job.trim().toLowerCase() === d.number.toLowerCase();
+  if (T?.forHours && !(hoursFor && isFor(T, hoursFor))) { T = store.get("ct-draft-held", null); localStorage.removeItem("ct-draft-held"); if (T) saveDraft(); else localStorage.removeItem("ct-draft"); }
+  if (!hoursFor || isFor(T, hoursFor)) return;  // a ticket already started for that day is the one to finish
+  if (T) store.set("ct-draft-held", T);
+  const p = ref.projects.find(x => x.id === hoursFor.project_id), last = store.get("ct-lastroster", []);
+  const fresh = T = {...blank(), date:hoursFor.date, job:p.number, city:p.city || "", book_id:p.book_id, crew:hoursFor.crew || profile.name || "", rem:[], roster:activeMembers().filter(m => last.includes(m.id)).map(m => m.id), forHours:true};
+  saveDraft();
+  // A ticket already sent for that day without hours gets them, rather than a second ticket.
+  const before = JSON.stringify(fresh);
+  sb.from("tickets").select("*").eq("created_by", user.id).eq("date", fresh.date).then(({data}) => {
+    const r = (data || []).find(x => isFor(x, {date:fresh.date, number:fresh.job}));
+    if (r && T === fresh && JSON.stringify(T) === before) { T = {...fromRow(r), forHours:true}; renderTicket(); }
+  });
+}
+function hoursNote() {
+  $("hoursCard").hidden = !hoursFor; $("t-save").textContent = hoursFor ? "Save hours" : "Save ticket";
+  for (const k of ["date", "job"]) $("t-" + k).disabled ||= !!hoursFor;
+  if (!hoursFor) return;
+  $("h-title").textContent = "Enter hours for " + fmtDay(hoursFor.date) + ", project " + hoursFor.number;
+  $("h-text").textContent = "This project is paid by the hour, and footage was entered that day. Check everyone who worked and put in their hours." + (hoursFor.must ? " You can go on once they're saved." : "");
+  $("h-later").hidden = hoursFor.must;
+}
+$("h-later").onclick = () => { history.replaceState(null, "", "#ticket"); needHours(); location.href = "prints/"; };
 
 // ---------- ticket form ----------
 const run = () => ({street:"", print:"", smh:"", emh:"", c:{}, ft:""});
 const today = () => ymd(new Date());
-function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], notes:"", mh:{}, prices:{}}; }
+function blank() { const b = books()[0]; return {id:uid(), date:today(), job:"", city:"", crew:store.get("ct-lastcrew", ""), book_id:b ? b.id : null, roster:activeMembers().filter(m => !m.extra).map(m => m.id), rem:[run()], pla:[], reels:[""], v330:"", v399:"", hrs:[], work:[], notes:"", mh:{}, prices:{}, print:[]}; }
 const cab = r => Object.values(r.c).reduce((s, v) => s + (+v || 0), 0);
 function lines(t) {
   const q = {}; const add = (c, n) => { if (n > 0) q[c] = (q[c] || 0) + n; };
@@ -190,7 +298,15 @@ function lines(t) {
 function fromRow(r) {
   const d = r.detail || {};
   return {id:r.id, date:r.date, job:r.job, city:r.city || "", crew:r.crew || "", roster:r.roster || [], rem:d.rem || [], pla:d.pla || [], reels:d.reels?.length ? d.reels : [""],
-    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], notes:d.notes || "", mh:d.mh || {}, book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])), existing:true};
+    v330:d.v330 || "", v399:d.v399 || "", hrs:d.hrs || [], work:d.work || [], notes:d.notes || "", mh:d.mh || {}, book_id:r.book_id || null, prices:Object.fromEntries((r.lines || []).map(l => [l.code, l])),
+    print:r.print_lines || [], source:r.source || "ticket", date0:r.date, noRoster:!(r.roster || []).length, existing:true};
+}
+// The ticket's own lines plus what the crew entered on the prints.
+function allLines(t) {
+  const L = lines(t), pr = P(t.book_id);
+  for (const x of t.print || []) { const have = L.find(l => l.code === x.code); if (have) { have.qty = r2(have.qty + +x.qty); continue; }
+    const p = (t.prices || {})[x.code] || pr[x.code] || {}; L.push({code:x.code, qty:+x.qty, price:+p.price || 0, description:p.description || "", unit:p.unit || ""}); }
+  return L;
 }
 function toRow(t) {
   const L = lines(t);
@@ -220,6 +336,11 @@ function renderTicket() {
   $("t-del").hidden = !T.existing || !isOffice();
   T.notes ??= "";
   for (const k of ["crew", "date", "city", "job", "v330", "v399", "notes"]) $("t-" + k).value = T[k] ?? "";
+  const fromPrint = T.source === "print", shut = lockedNow(T);
+  for (const k of ["crew", "date", "job", "city"]) $("t-" + k).disabled = fromPrint;
+  $("lockNote").hidden = !shut; $("lockNote").textContent = !shut ? "" : isOffice() ? (canFillRoster(T) ? "This week is locked. You can still fill in who worked. To change anything else, unlock the week under Billing." : "This week is locked. To change this ticket, unlock the week under Billing.") : "This week is locked. Ask the office to unlock it if something needs fixing.";
+  $("printCard").hidden = !(T.print || []).length;
+  $("t-printed").innerHTML = (T.print || []).map(x => `<tr><td><b>${esc(x.code)}</b><br><small>${esc(P(T.book_id)[x.code]?.description || "")}</small></td><td>${esc(x.note)}</td><td class="n">${num(x.qty)} ${esc(P(T.book_id)[x.code]?.unit || "")}</td></tr>`).join("");
   const bk = bookOf(T.book_id), pr = P(T.book_id), ug = bk.form !== "simple";
   $("bookWrap").hidden = books().length < 2;
   $("t-book").innerHTML = books().map(b => `<option value="${esc(b.id)}"${b.id === bk.id ? " selected" : ""}>${esc(b.name)}</option>`).join("");
@@ -240,10 +361,14 @@ function renderTicket() {
   $("t-pla").innerHTML = T.pla.map((r, i) => runHTML("pla", r, i)).join("");
   $("t-reels").innerHTML = T.reels.map((r, i) => `<div class="reel"><input data-reel="${i}" placeholder="Reel #" value="${esc(r)}" aria-label="Reel ${i + 1}"><button type="button" class="x" data-delreel="${i}" aria-label="Remove reel">✕</button></div>`).join("");
   $("t-hrs").innerHTML = T.hrs.map((h, i) => `<div class="line" data-hr="${i}"><label>Who / what<select data-f="code">${hrCodes(T).map(c => `<option value="${esc(c)}"${h.code === c ? " selected" : ""}>${esc(c)} ${esc(pr[c]?.description || "")}</option>`).join("")}</select><input data-f="who" placeholder="Name or truck #" value="${esc(h.who)}"></label><label>Hours<input data-f="hrs" type="number" inputmode="decimal" min="0" step="0.25" value="${esc(h.hrs)}"></label><button type="button" class="x" data-delhr="${i}" aria-label="Remove line">✕</button></div>`).join("");
+  hoursNote();
   totals();
 }
+// Can this ticket be saved as it stands? The database has the last word (update 10).
+const lockedNow = t => weekLocked(t.date) || weekLocked(t.date0);
+const canFillRoster = t => isOffice() && t.existing && t.noRoster;
 function totals() {
-  const L = lines(T), tot = L.reduce((s, l) => s + l.qty * l.price, 0);
+  const L = allLines(T), tot = L.reduce((s, l) => s + l.qty * l.price, 0);
   $("t-sum").innerHTML = L.map(l => `<tr><td><b>${esc(l.code)}</b><br><small>${esc(l.description)}</small></td><td class="n">${num(l.qty)} ${esc(l.unit)}</td><td class="n">${l.price}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join("") || `<tr><td colspan="4" class="note">Nothing entered yet.</td></tr>`;
   $("t-total").textContent = money(tot);
   saveDraft();
@@ -293,34 +418,50 @@ tf.addEventListener("submit", async e => {
   e.preventDefault();
   if (!T.date || !T.job.trim()) return flash("Fill in the date and project # first");
   if (!isOffice() && !T.existing && ref.projects.some(p => p.active) && !projOf(T)) return flash("Pick your project # from the list. Ask the office if yours isn't there.", 7000);
+  if (lockedNow(T) && !canFillRoster(T)) return flash(isOffice() ? "That week is locked. Unlock it under Billing first." : "That week is locked. Ask the office to unlock it.", 7000);
   if (activeMembers().length && !T.roster.length) return flash("Check who worked");
   if (hourly(T) && T.roster.some(id => !(+(T.mh || {})[id] > 0))) return flash("This project is paid hourly. Enter hours for everyone who worked.", 7000);
-  if (!lines(T).length && !(await ask("This ticket has no footage, manholes or hours. Save it anyway?", "Save"))) return;
+  const day = !isOffice() && !T.existing && hourly(T) && projOf(T) && Hours.days(user.id).find(d => d.done && d.date === T.date && d.project_id === projOf(T).id);
+  if (day && !(await ask("Hours for this project and day are already in. To add to them, open that ticket from List. Send a second ticket anyway? Its hours will be paid on top.", "Send anyway"))) return;
+  if (!hoursFor && !allLines(T).length && !(await ask("This ticket has no footage, manholes or hours." + (ref.merged ? " Footage you entered on the prints is added by itself." : "") + " Save it?", "Save"))) return;
   store.set("ct-lastcrew", T.crew);
   if (!canSave()) return flash("Tickets can't be saved: the company subscription has ended. The office can renew it under Setup.", 8000);
-  outbox[T.id] = toRow(T); outboxBy[T.id] = user.id; saveOutbox();
-  T = blank(); renderTicket(); scrollTo({top:0});
-  const sent = await flush();
-  flash(sent ? "Saved and sent to the office" : "Saved on this device. It will send when there's signal.", 6000);
+  const id = T.id; outbox[id] = toRow(T); outboxBy[id] = user.id;
+  const kept = saveOutbox();
+  if (!kept && !(await flush(id))) { delete outbox[id]; delete outboxBy[id]; return flash("NOT saved: this device is out of storage and there's no signal. Leave this ticket open and tap Save again once you have signal.", 15000); }
+  store.set("ct-lastroster", T.roster);
+  if (!isOffice() && hourly(T) && projOf(T)) Hours.saved(user.id, projOf(T).id, T.date);
+  const forHours = !!hoursFor;
+  if (forHours) {
+    if (!T.forHours) { T = null; localStorage.removeItem("ct-draft"); }
+    history.replaceState(null, "", "#mine");  // not a blank ticket: that invites entering the same day twice
+    route();
+  } else { T = blank(); renderTicket(); }
+  scrollTo({top:0});
+  const sent = await flush(id);
+  flash(sent ? "Saved and sent to the office" : sendErrors[id] ? "Saved on this device, but not sent: " + sendErrors[id] : "Saved on this device. It will send when there's signal.", 8000);
+  if (forHours && !hoursFor) { loadMine(); $("mineMsg").textContent = sent ? "Hours saved and sent to the office." : "Hours saved on this device."; setTimeout(() => $("mineMsg").textContent = "", 8000); }
 });
 
-// Send any tickets waiting on this device. Returns true if everything went.
+// Send any tickets waiting on this device. Returns true if everything (or the ticket asked about) went.
 let flushing = false;
-async function flush() {
+const sendErrors = {};  // why a ticket was turned away, such as a locked week
+async function flush(one) {
   setNet();
-  if (!sb || !user || flushing || !navigator.onLine) return waitingCount() === 0;
+  const gone = () => typeof one === "string" ? !outbox[one] : waitingCount() === 0;
+  if (!sb || !user || flushing || !navigator.onLine) return gone();
   flushing = true;
   try {
     for (const [id, row] of Object.entries(outbox)) {
       if (!mine(id)) continue;  // saved by someone else on this device: waits for them to sign in
       const {error} = await sb.from("tickets").upsert(row);
-      if (!error) { delete outbox[id]; delete outboxBy[id]; }
-      else { console.warn("send failed", id, error); $("net").title = error.message; }
+      if (!error) { delete outbox[id]; delete outboxBy[id]; delete sendErrors[id]; }
+      else { if (error.code) sendErrors[id] = error.message; console.warn("send failed", id, error); $("net").title = error.message; }
     }
   } finally { flushing = false; saveOutbox(); setNet(); }
-  return waitingCount() === 0;
+  return gone();
 }
-setInterval(flush, 60000);
+setInterval(() => flush(), 60000);
 
 
 // ---------- print (no prices) ----------
@@ -328,7 +469,7 @@ function printHTML(t) {
   const names = Object.fromEntries(ref.members.map(m => [m.id, m.name]));
   const runs = (rs, codes, title) => rs.length ? `<h3>${title}</h3><table><thead><tr><th>Street</th><th>Print #</th><th>Start MH</th><th>End MH</th>${codes.map(c => `<th>${c}</th>`).join("")}<th>Footage</th><th>Total ft</th></tr></thead><tbody>
     ${rs.map(r => `<tr><td>${esc(r.street)}</td><td>${esc(r.print)}</td><td>${esc(r.smh)}</td><td>${esc(r.emh)}</td>${codes.map(c => `<td>${esc(r.c[c] || "")}</td>`).join("")}<td>${esc(r.ft)}</td><td>${num(cab(r) * (+r.ft || 0))}</td></tr>`).join("")}</tbody></table>` : "";
-  const L = lines(t);
+  const L = allLines(t);
   return `<div class="pt"><h2>Daily ticket</h2>
   <table class="hdr"><tr><td><b>Date:</b> ${esc(t.date ? fmtDay(t.date) + ", " + t.date.slice(0, 4) : "")}</td><td><b>Project #:</b> ${esc(t.job)}</td></tr>
   <tr><td><b>Crew:</b> ${esc(t.crew)}</td><td><b>City / town:</b> ${esc(t.city)}</td></tr>
@@ -338,6 +479,7 @@ function printHTML(t) {
   ${t.reels.filter(Boolean).length ? `<h3>Reel numbers</h3><p>${esc(t.reels.filter(Boolean).join(", "))}</p>` : ""}
   ${runs(t.pla, runCodes(t, "pla").map(x => x[0]), "Placing")}
   ${(t.work || []).filter(w => w.code).length ? `<h3>${bookOf(t.book_id).form === "simple" ? "Work done" : "Other work"}</h3><table><thead><tr><th>Code</th><th>Quantity</th><th>Street / note</th></tr></thead><tbody>${t.work.filter(w => w.code).map(w => `<tr><td>${esc(w.code)}</td><td>${esc(w.qty)}</td><td>${esc(w.note)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${(t.print || []).length ? `<h3>From the prints</h3><table><thead><tr><th>Code</th><th>Work</th><th>Quantity</th></tr></thead><tbody>${t.print.map(x => `<tr><td>${esc(x.code)}</td><td>${esc(x.note)}</td><td>${num(x.qty)}</td></tr>`).join("")}</tbody></table>` : ""}
   ${(t.notes || "").trim() ? `<h3>Notes</h3><p style="white-space:pre-wrap">${esc(t.notes.trim())}</p>` : ""}
   ${+t.v330 || +t.v399 ? `<h3>Manholes</h3><p>Pumped over 250 cu ft (V330): <b>${esc(t.v330 || 0)}</b> &nbsp; Manhole setups (V399): <b>${esc(t.v399 || 0)}</b></p>` : ""}
   ${t.hrs.length ? `<h3>Hours</h3><table><thead><tr><th>Code</th><th>Who / what</th><th>Hours</th></tr></thead><tbody>${t.hrs.map(h => `<tr><td>${esc(h.code)}</td><td>${esc(h.who)}</td><td>${esc(h.hrs)}</td></tr>`).join("")}</tbody></table>` : ""}
@@ -351,19 +493,22 @@ $("t-print").onclick = () => printTickets([T]);
 // ---------- ticket list ----------
 async function loadMine() {
   const waiting = Object.keys(outbox).filter(mine);
-  $("outbox").innerHTML = waiting.length ? `<p class="warn">${waiting.length} ticket${waiting.length > 1 ? "s" : ""} waiting to send from this device.</p><button class="pri" id="sendNow">Send now</button>` : "";
+  $("outbox").innerHTML = waiting.length ? `<p class="warn">${waiting.length} ticket${waiting.length > 1 ? "s" : ""} waiting to send from this device.</p>${waiting.filter(id => sendErrors[id]).map(id => `<p class="warn">${esc(fmtDay(outbox[id].date))} · #${esc(outbox[id].job)}: ${esc(sendErrors[id])}</p>`).join("")}<button class="pri" id="sendNow">Send now</button>` : "";
   $("sendNow")?.addEventListener("click", async () => { await flush(); loadMine(); });
   $("mineList").innerHTML = `<p class="note">Loading…</p>`;
-  let q = sb.from("tickets").select("*").order("date", {ascending:false}).order("updated_at", {ascending:false}).limit(150);
+  await syncPrints();
+  let q = sb.from("tickets").select(TCOLS()).order("date", {ascending:false}).order("updated_at", {ascending:false}).limit(150);
   if (!isOffice()) q = q.eq("created_by", user.id);
-  const {data, error} = await q;
+  const res = await q, error = res.error, data = (res.data || []).map(r => isOffice() ? withMoney(r) : r);
   if (error) { $("mineList").innerHTML = `<p class="warn">Couldn't load tickets (${esc(error.message)}).</p>`; return; }
   const names = Object.fromEntries(ref.members.map(m => [m.id, m.name]));
-  $("mineList").innerHTML = data.map(t => `<button data-open="${esc(t.id)}">${esc(fmtDay(t.date))} · #${esc(t.job)}${isOffice() ? " · " + money(+t.total) : ""}<small>${esc(t.city || "")}${t.crew ? " · " + esc(t.crew) : ""} · ${esc((t.roster || []).map(id => (names[id] || "?").split(" ")[0]).join(", "))}</small></button>`).join("") || `<p class="note">No tickets yet.</p>`;
+  $("mineList").innerHTML = data.map(t => `<button data-open="${esc(t.id)}">${esc(fmtDay(t.date))} · #${esc(t.job)}${isOffice() ? " · " + money(+t.total) : ""}${t.source === "print" ? ` <span class="tag">from prints</span>` : ""}<small>${esc(t.city || "")}${t.crew ? " · " + esc(t.crew) : ""} · ${esc((t.roster || []).map(id => (names[id] || "?").split(" ")[0]).join(", "))}</small></button>`).join("") || `<p class="note">No tickets yet.</p>`;
   $("mineList").insertAdjacentHTML("afterbegin", data.length ? `<p class="row"><button id="printAll" class="ghost" style="width:auto;display:inline-block">Print these tickets</button></p>` : "");
   $("printAll")?.addEventListener("click", e => { e.stopPropagation(); printTickets(data.map(fromRow)); });
   $("mineList").onclick = e => { const b = e.target.closest("[data-open]"); if (!b) return; const r = data.find(x => x.id === b.dataset.open); T = fromRow(r); location.hash = "#ticket"; renderTicket(); };
+  $("myLogin").textContent = emailToLogin(profile?.email || user.email);
 }
+$("changePw").onclick = () => { recovering = true; $("npCancel").hidden = false; route(); };
 
 // ---------- weekly money ----------
 function startOfWeek(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); return addDays(x, -((x.getDay() - S().week_start + 7) % 7)); }
@@ -373,22 +518,36 @@ document.querySelectorAll("[data-wk]").forEach(b => b.onclick = () => { const n 
 async function loadWeek() {
   if (!weekStart) weekStart = startOfWeek(new Date());
   const d = weekDays(); document.querySelectorAll(".wklabel").forEach(x => x.textContent = fmtDay(d[0]) + " – " + fmtDay(d[6]));
-  const {data, error} = await sb.from("tickets").select("*").gte("date", d[0]).lte("date", d[6]).order("date");
+  await syncPrints();
+  const [res, un, wr] = await Promise.all([sb.from("tickets").select(TCOLS()).gte("date", d[0]).lte("date", d[6]).order("date").order("id"),
+    ref.merged ? sb.from("week_unlocks").select("week,closes_at") : {data:[]}, ref.merged ? sb.from("week_rules").select("rules").eq("week", d[0]).maybeSingle() : {data:null}]);
+  if (d[0] !== weekDays()[0]) return;  // moved on to another week meanwhile
+  const error = res.error || un.error || wr.error, data = (res.data || []).map(withMoney);
   if (error) { $("billingOut").innerHTML = $("payOut").innerHTML = `<div class="card warn">Couldn't load tickets (${esc(error.message)}).</div>`; return; }
-  weekTickets = data;
+  weekTickets = data; ref.unlocks = un.data; weekRules = wr.data?.rules || null; lockBar(d[0]);
   const jobs = [...new Set(data.map(t => t.job))].sort(); if (projFilter && !jobs.includes(projFilter)) projFilter = "";
   document.querySelectorAll(".projFilter").forEach(sel => { sel.innerHTML = `<option value="">All projects</option>` + jobs.map(j => { const p = ref.projects.find(x => x.number === j);
     return `<option value="${esc(j)}"${j === projFilter ? " selected" : ""}>${esc(j)}${p?.name ? " · " + esc(p.name) : ""}</option>`; }).join(""); });
   renderBilling(); renderPay();
 }
 const tTotal = t => (t.lines || []).reduce((s, l) => s + (+l.qty || 0) * (+l.price || 0), 0);
-function dayCut(t) { if (hourly(t)) return 0;  // the $/day deduction only applies to production-% pay
-  const same = weekTickets.filter(x => x.date === t.date && !hourly(x)); const tot = same.reduce((s, x) => s + tTotal(x), 0);
-  return (tot ? tTotal(t) / tot : 1 / same.length) * rule(t, "day_deduct"); }
+// The $ off per day is the project's own amount, taken once a day for each project. Crews working the same project
+// share it by what each billed, and a crew that works two projects in a day is charged a part of each, not both in full.
+const onlyFixes = t => !(t.own || []).length && (t.print_lines || []).length > 0 && t.print_lines.every(l => l.change);  // corrections to locked weeks, not a day worked
+const crewKey = t => String(t.crew || "").trim().toLowerCase() || t.created_by || t.id;
+function dayCut(t) {
+  if (hourly(t) || onlyFixes(t)) return 0;  // only production-% pay has a deduction
+  const day = weekTickets.filter(x => x.date === t.date && !hourly(x) && !onlyFixes(x)), w = x => Math.max(0, tTotal(x));
+  const sum = a => a.reduce((s, x) => s + w(x), 0);
+  const job = day.filter(x => x.job === t.job), crew = day.filter(x => crewKey(x) === crewKey(t)), here = crew.filter(x => x.job === t.job);
+  const inJob = sum(job) ? w(t) / sum(job) : 1 / job.length;
+  const ofCrew = sum(crew) ? sum(here) / sum(crew) : 1 / new Set(crew.map(x => x.job)).size;
+  return inJob * ofCrew * rule(t, "day_deduct");
+}
 const tPool = t => hourly(t) ? (t.roster || []).reduce((a, id) => a + hrsOf(t, id) * rateOf(id), 0) : tTotal(t) * crewPctOf(t) / 100 - dayCut(t);
 function split(t) {
   const pool = tPool(t), mode = rule(t, "split_mode"), out = {}, warn = []; let fromCompany = 0;
-  const present = ref.members.filter(m => (t.roster || []).includes(m.id));
+  const present = payMembers().filter(m => (t.roster || []).includes(m.id));
   const regs = present.filter(m => !m.extra), extras = present.filter(m => m.extra), sumPct = a => a.reduce((s, m) => s + (+m.pct || 0), 0);
   if (!present.length) return {pool, out, fromCompany, warn:["nobody checked as working"]};
   if (hourly(t)) { present.forEach(m => { out[m.id] = hrsOf(t, m.id) * rateOf(m.id);
@@ -398,34 +557,39 @@ function split(t) {
   if (mode === "even") present.forEach(m => out[m.id] = pool / present.length);
   else if (mode === "rescale") { const w = sumPct(present) || 1; present.forEach(m => out[m.id] = pool * m.pct / w); }
   else if (mode === "company") { const w = sumPct(regs); if (w) regs.forEach(m => out[m.id] = pool * m.pct / w); extras.forEach(m => { out[m.id] = pool * m.pct / 100; fromCompany += out[m.id]; }); }
-  else { const absent = ref.members.filter(m => !m.extra && m.active && !(t.roster || []).includes(m.id)); regs.forEach(m => out[m.id] = pool * m.pct / 100);
+  else { const absent = payMembers().filter(m => !m.extra && m.active && !(t.roster || []).includes(m.id)); regs.forEach(m => out[m.id] = pool * m.pct / 100);
     const open = sumPct(absent), ew = sumPct(extras); if (extras.length) { if (!open) warn.push("extra person worked but nobody was out"); else extras.forEach(m => out[m.id] = pool * open / 100 * (ew ? m.pct / ew : 1 / extras.length)); } }
   return {pool, out, fromCompany, warn};
 }
 function rollup() {
-  const s = S(), ts = projFilter ? weekTickets.filter(t => t.job === projFilter) : weekTickets, jobs = {};
+  const s = MS(), ts = projFilter ? weekTickets.filter(t => t.job === projFilter) : weekTickets, jobs = {};
   ts.forEach(t => { const j = jobs[t.job] ??= {job:t.job, city:t.city, tickets:[], codes:{}, total:0};
     j.tickets.push(t); (t.lines || []).forEach(l => { const c = j.codes[l.code] ??= {code:l.code, description:l.description, unit:l.unit, qty:0, amt:0, prices:new Set()};
       c.qty += +l.qty || 0; c.amt += (+l.qty || 0) * (+l.price || 0); c.prices.add(+l.price); }); j.total += tTotal(t); });
   const total = ts.reduce((a, t) => a + tTotal(t), 0), nDays = new Set(ts.map(t => t.date)).size;
-  const pay = {}, even = {}; ref.members.forEach(m => { pay[m.id] = {byJob:{}, byDay:{}, gross:0}; even[m.id] = {amt:0, days:new Set()}; });
+  const pay = {}, even = {}; payMembers().forEach(m => { pay[m.id] = {byJob:{}, byDay:{}, gross:0}; even[m.id] = {amt:0, days:new Set()}; });
   let fromCompany = 0; const warns = [];
   ts.forEach(t => { const r = split(t); fromCompany += r.fromCompany; r.warn.forEach(w => warns.push(fmtDay(t.date) + ", #" + t.job + ": " + w));
     for (const [id, v] of Object.entries(r.out)) { const p = pay[id]; if (!p) continue; p.gross += v; p.byJob[t.job] = (p.byJob[t.job] || 0) + v; p.byDay[t.date] = (p.byDay[t.date] || 0) + v; }
-    const who = ref.members.filter(m => (t.roster || []).includes(m.id)); who.forEach(m => { even[m.id].amt += hourly(t) ? (r.out[m.id] || 0) : tPool(t) / who.length; even[m.id].days.add(t.date); });
+    const who = payMembers().filter(m => (t.roster || []).includes(m.id)); who.forEach(m => { even[m.id].amt += hourly(t) ? (r.out[m.id] || 0) : tPool(t) / who.length; even[m.id].days.add(t.date); });
     if (hourly(t)) who.forEach(m => { pay[m.id].hours = (pay[m.id].hours || 0) + hrsOf(t, m.id); }); });
   const retainer = ts.reduce((a, t) => a + tTotal(t) * retPctOf(t) / 100, 0), deduct = ts.reduce((a, t) => a + dayCut(t), 0), crew = ts.reduce((a, t) => a + tPool(t), 0);
+  const seen = new Set(), once = m => { if (!seen.has(m)) { seen.add(m); checks.push(m); } }, checks = [];
+  ts.forEach(t => (t.lines || []).forEach(l => {
+    if (!+l.price) once(`Project ${t.job}: ${l.code} has no price in "${bookOf(t.book_id).name}", so it's billed at $0. Add the price under Setup, then open that ticket and save it.`);
+    if (l.print && !l.change && ts.some(x => x.date === t.date && x.job === t.job && (x.own || []).some(o => o.code === l.code)))
+      once(`${fmtDay(t.date)}, project ${t.job}: ${l.code} is on the print and also typed on a daily ticket. If it's the same work, take it off the ticket so it isn't billed twice.`); }));
   if (crew < 0) warns.push("Crew pool is below zero: day deductions are more than the crew's share of billed");
   const mixed = ts.some(t => hourly(t) || crewPctOf(t) != s.crew_pct || retPctOf(t) != s.retainer_pct || rule(t, "day_deduct") != s.day_deduct);
   const modes = [...new Set(ts.map(t => hourly(t) ? "hourly" : rule(t, "split_mode")))];
-  return {mixed, modes, deduct, ts, jobs:Object.values(jobs).sort((a, b) => String(a.job).localeCompare(String(b.job))), total, retainer, crew, nDays, company:total - retainer - crew - fromCompany, fromCompany, pay, even, warns};
+  return {mixed, modes, deduct, ts, jobs:Object.values(jobs).sort((a, b) => String(a.job).localeCompare(String(b.job))), total, retainer, crew, nDays, company:total - retainer - crew - fromCompany, fromCompany, pay, even, warns, checks};
 }
 function download(name, rows) {
   const csv = rows.map(r => r.map(v => { const s = String(v ?? ""); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(",")).join("\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], {type:"text/csv"})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function figs(R) {
-  const s = S();
+  const s = MS();
   const ev = ref.members.filter(m => R.even[m.id]?.days.size).map(m => `<li>${esc(m.name)} <span class="note">${R.even[m.id].days.size}d</span> <b>${money(R.even[m.id].amt)}</b></li>`).join("");
   return `<div class="figs"><div class="hot"><small>Billed</small><strong>${money(R.total)}</strong></div>
   <div><small>Retainer${R.mixed ? "" : " (" + s.retainer_pct + "% of billed)"}</small><strong>${money(R.retainer)}</strong></div>
@@ -433,18 +597,19 @@ function figs(R) {
   <div class="wide2"><small>Crew pool split evenly per ticket</small>${ev ? `<ul>${ev}</ul>` : "–"}</div>
   <div><small>Company</small><strong>${money(R.company)}</strong></div></div>`;
 }
-function renderBilling() {
-  const R = rollup(), s = S();
+const renderBilling = byRules(function () {
+  const R = rollup();
   if (!R.ts.length) { $("billingOut").innerHTML = figs(R) + `<div class="card note">No tickets this week.</div>`; return; }
   const all = {}; R.jobs.forEach(j => Object.values(j.codes).forEach(c => { const a = all[c.code] ??= {code:c.code, description:c.description, unit:c.unit, qty:0, amt:0}; a.qty += c.qty; a.amt += c.amt; }));
   const jobRow = j => { const ret = j.tickets.reduce((a, t) => a + tTotal(t) * retPctOf(t) / 100, 0), cr = j.tickets.reduce((a, t) => a + tPool(t), 0); return {ret, cr, co:j.total - ret - cr}; };
-  $("billingOut").innerHTML = figs(R) + `<div class="card"><h2>All jobs</h2><div class="scroll"><table><thead><tr><th>Job</th><th>City</th><th class="n">Billed</th><th class="n">Retainer</th><th class="n">Crew pool</th><th class="n">Company</th></tr></thead><tbody>
+  const look = [...printNotes, ...R.checks];
+  $("billingOut").innerHTML = figs(R) + (look.length ? `<div class="card"><h2>Check these</h2>${look.map(x => `<p class="warn">${esc(x)}</p>`).join("")}</div>` : "") + `<div class="card"><h2>All jobs</h2><div class="scroll"><table><thead><tr><th>Job</th><th>City</th><th class="n">Billed</th><th class="n">Retainer</th><th class="n">Crew pool</th><th class="n">Company</th></tr></thead><tbody>
   ${R.jobs.map(j => { const x = jobRow(j); return `<tr><td>${esc(j.job)}</td><td>${esc(j.city || "")}</td><td class="n">${money(j.total)}</td><td class="n">${money(x.ret)}</td><td class="n">${money(x.cr)}</td><td class="n">${money(x.co)}</td></tr>`; }).join("")}
   <tr class="tot"><td>Total</td><td></td><td class="n">${money(R.total)}</td><td class="n">${money(R.retainer)}</td><td class="n">${money(R.crew)}</td><td class="n">${money(R.company)}</td></tr></tbody></table></div>
   ${R.fromCompany ? `<p class="warn">Extra-person pay taken from company: ${money(R.fromCompany)}</p>` : ""}
   <h3>Units by code, all jobs</h3><div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th class="n">Units</th><th class="n">Amount</th></tr></thead><tbody>
   ${Object.values(all).sort((a, b) => a.code.localeCompare(b.code)).map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.description)}</td><td class="n">${num(c.qty)} ${esc(c.unit)}</td><td class="n">${money(c.amt)}</td></tr>`).join("")}</tbody></table></div>
-  <p class="row"><button id="csvBill">Download billing (Excel CSV)</button><button id="printWeek">Print this week's tickets (no prices)</button></p></div>`
+  <p class="row">${ref.merged ? `<button class="pri" id="xlBill">Download your billing template, filled in</button>` : ""}<button id="csvBill">Download billing (Excel CSV)</button><button id="printWeek">Print this week's tickets (no prices)</button></p>${ref.merged ? `<p class="note"><span id="tplName"></span> <label class="link" style="display:inline;color:var(--acc);cursor:pointer">Upload a template<input type="file" id="tplFile" accept=".xlsx" hidden></label></p><p class="msg" id="xlMsg"></p>` : ""}</div>`
   + R.jobs.map(j => { const x = jobRow(j); return `<div class="card"><h2>Job ${esc(j.job)} <small>${esc([j.city, ref.books.length > 1 ? bookOf(j.tickets[0].book_id).name : ""].filter(Boolean).join(" · "))} · ${j.tickets.length} ticket${j.tickets.length > 1 ? "s" : ""}</small></h2><div class="scroll"><table><thead><tr><th>Code</th><th>Description</th><th class="n">Units</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
     ${Object.values(j.codes).sort((a, b) => a.code.localeCompare(b.code)).map(c => `<tr><td>${esc(c.code)}</td><td>${esc(c.description)}</td><td class="n">${num(c.qty)} ${esc(c.unit)}</td><td class="n">${c.prices.size > 1 ? "mixed" : money([...c.prices][0])}</td><td class="n">${money(c.amt)}</td></tr>`).join("")}
     <tr class="tot"><td></td><td>Job total</td><td></td><td></td><td class="n">${money(j.total)}</td></tr>
@@ -456,12 +621,13 @@ function renderBilling() {
     R.jobs.forEach(j => Object.values(j.codes).forEach(c => rows.push([j.job, j.city, c.code, c.description, r2(c.qty), c.unit, r2(c.amt).toFixed(2)])));
     rows.push([], ["Billed", "", "", "", "", "", r2(R.total).toFixed(2)], ["Retainer", "", "", "", "", "", r2(R.retainer).toFixed(2)], ["Crew pool", "", "", "", "", "", r2(R.crew).toFixed(2)], ["Company", "", "", "", "", "", r2(R.company).toFixed(2)]);
     download("billing-" + weekDays()[0] + ".csv", rows); };
-}
-function renderPay() {
-  const R = rollup(), s = S();
+  wireExcel(R);
+});
+const renderPay = byRules(function () {
+  const R = rollup();
   if (!R.ts.length) { $("payOut").innerHTML = figs(R) + `<div class="card note">No tickets this week.</div>`; return; }
   const jobs = R.jobs.map(j => j.job), days = weekDays().filter(d => R.ts.some(t => t.date === d));
-  const rows = ref.members.filter(m => m.active || R.pay[m.id].gross).map(m => ({m, p:R.pay[m.id]}));
+  const rows = payMembers().filter(m => m.active || R.pay[m.id].gross).map(m => ({m, p:R.pay[m.id]}));
   const gross = rows.reduce((a, r) => a + r.p.gross, 0), diff = gross - R.crew;
   const modes = {rescale:"Shares are weighted by each person's % among whoever worked that ticket.", even:"Each ticket's crew pool is split evenly among the people on it.", company:"Regulars split the pool by %; extra people are paid on top from the company side.", fillin:"Regulars keep their %; an extra person takes the % of anyone who was out.", hourly:"Paid by the hour: hours on each ticket × each person's hourly rate."};
   const anyHr = R.modes.includes("hourly"), onlyHr = anyHr && R.modes.length === 1;
@@ -475,6 +641,40 @@ function renderPay() {
   <div class="card"><h2>By day</h2><div class="scroll"><table><thead><tr><th>Employee</th>${days.map(d => `<th class="n">${esc(fmtDay(d))}</th>`).join("")}<th class="n">Pay</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td>${esc(r.m.name)}</td>${days.map(d => `<td class="n">${r.p.byDay[d] ? money(r.p.byDay[d]) : "–"}</td>`).join("")}<td class="n">${money(r.p.gross)}</td></tr>`).join("")}</tbody></table></div></div>`;
   $("csvPay").onclick = () => download("pay-" + weekDays()[0] + ".csv", [["Week of", weekDays()[0]], [], ["Employee", ...days, ...(anyHr ? ["Hourly hours"] : []), "Pay"], ...rows.map(r => [r.m.name, ...days.map(d => r2(r.p.byDay[d] || 0).toFixed(2)), ...(anyHr ? [r.p.hours || 0] : []), r2(r.p.gross).toFixed(2)])]);
+});
+
+// ---------- locking and unlocking a week ----------
+function lockBar(week) {
+  const over = ref.merged && weekOver(week), open = over && unlockOf(week);
+  document.querySelectorAll(".lockbar").forEach(el => {
+    el.hidden = !over; if (!over) return;
+    el.innerHTML = open ? `<b class="warn">Unlocked</b> <span class="note">Tickets and print work for this week can be fixed until ${esc(new Date(open.closes_at).toLocaleString("en-US", {weekday:"short", hour:"numeric", minute:"2-digit"}))}, then it locks by itself.</span>
+      <button data-lock="1">Lock again now</button>${weekRules ? `<button data-lock="rules">Use today's pay rules for this week</button>` : ""}`
+      : `<b>Locked</b> <span class="note">This week is finished, so its tickets and pay rules can't change.</span> <button data-lock="0">Unlock to fix a mistake</button>`;
+    el.onclick = async e => { const k = e.target.dataset?.lock; if (!k) return;
+      if (k === "0" && !(await ask("Unlock this week? Tickets and print work for it can be changed again, and its billing and pay will change with them. It locks again by itself after 24 hours.", "Unlock"))) return;
+      if (k === "rules" && !(await ask("Pay this week by the crew %, retainer %, $ off per day, shares and hourly rates that are in Setup today, instead of the ones it had when it ended?", "Use today's rules"))) return;
+      const {error} = await sb.rpc({0:"unlock_week", 1:"lock_week", rules:"use_current_rules"}[k], {d:week});
+      if (error) return alert(error.message); loadWeek(); };
+  });
+}
+
+// ---------- the weekly billing template (Excel) ----------
+async function wireExcel(R) {
+  if (!$("xlBill")) return;
+  const say = t => { if ($("xlMsg")) $("xlMsg").textContent = t; };
+  let tpl = null;
+  const showName = () => { if ($("tplName")) $("tplName").textContent = tpl ? "Template: " + tpl.name + "." : "Upload your billing template once, and it comes back filled in by day."; $("xlBill") && ($("xlBill").disabled = !tpl); };
+  $("xlBill").disabled = true;
+  $("tplFile").onchange = async e => { const f = e.target.files[0]; if (!f) return; say("Saving " + f.name + "…");
+    try { tpl = await (await officePart()).uploadTemplate(company.id, f); showName(); say("Template saved."); } catch (x) { say(x.message); } };
+  $("xlBill").onclick = async () => { say("Filling it in…");
+    try {
+      const rows = R.ts.flatMap(t => t.lines.map(l => ({date:t.date, project:t.job, crew:t.crew || "", work:l.print ? l.note : "Daily ticket", code:l.code, name:l.description || "", qty:+l.qty, unit:l.unit || "", rate:+l.price})));
+      const blob = await (await officePart()).weeklyWorkbook(tpl, rows);
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "billing-" + weekDays()[0] + (projFilter ? "-" + projFilter.replace(/[^\w-]+/g, "_") : "") + ".xlsx"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say("");
+    } catch (x) { console.error(x); say("Couldn't make the spreadsheet: " + x.message); } };
+  try { tpl = await (await officePart()).findTemplate(company.id); showName(); } catch (x) { say("Couldn't look for your template: " + x.message); }
 }
 
 // ---------- company account and subscription ----------
@@ -578,7 +778,7 @@ async function renderSetup() {
   const coHTML = await companyCard();
   el.innerHTML = coHTML + `<div class="card"><h2>Money rules</h2><div class="grid">
     <label>Crew pool, % of billed<input id="s-crew" type="number" step="0.1" value="${esc(s.crew_pct)}"></label>
-    <label>Taken off crew pool per day worked ($)<input id="s-day" type="number" step="1" value="${esc(s.day_deduct)}"></label>
+    <label>$ off per day, for projects that don't set their own<input id="s-day" type="number" step="1" value="${esc(s.day_deduct)}"></label>
     <label>Retainer, % of billed<input id="s-ret" type="number" step="0.1" value="${esc(s.retainer_pct)}"></label>
     <label>Week starts on<select id="s-ws">${["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"].map((d, i) => `<option value="${i}"${i == s.week_start ? " selected" : ""}>${d}</option>`).join("")}</select></label>
     <label>How the crew pool is split<select id="s-mode">${MODES.map(([v, l]) => `<option value="${v}"${v === s.split_mode ? " selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -608,10 +808,32 @@ async function renderSetup() {
     <p class="note">${rulesReady() ? "Leave a money box blank to use the project type's setting (shown in grey), which falls back to Money rules at the top." : "Run the database update <code>supabase/003_project_money_rules.sql</code> to set crew %, retainer, day deduction and pay split for each project."}</p>
     <p class="note">Remove a project when the job is finished. It comes off the crews' Project # list, and its tickets, billing and pay history stay.${ref.projects.some(p => p.active === false) ? ` <button type="button" class="link" id="showDoneProj">${showDoneProj ? "Hide" : "Show"} removed projects (${ref.projects.filter(p => p.active === false).length})</button>` : ""}</p>
     <p class="row"><button id="addProj">Add project</button><button class="pri" id="saveProj">Save projects</button><span class="msg" id="projMsg"></span></p></div>` : ""}
-  <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th></tr></thead><tbody>
-    ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td>${p.id === user.id ? "You" : p.approved ? `<button type="button" data-access="${esc(p.id)}" data-on="0">Remove access</button>` : `<span class="warn">No access</span> <button type="button" data-access="${esc(p.id)}" data-on="1">Give access</button>`}</td></tr>`).join("")}</tbody></table></div>
+  <div class="card"><h2>People with access</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Login</th><th>Role</th><th>Access</th></tr></thead><tbody>
+    ${(people || []).map(p => `<tr data-pid="${esc(p.id)}"><td>${esc(p.name)}</td><td>${esc(emailToLogin(p.email))}</td><td><select data-k="role"${p.id === user.id ? " disabled" : ""}><option value="crew"${p.role === "crew" ? " selected" : ""}>Crew</option><option value="office"${p.role === "office" ? " selected" : ""}>Office</option></select></td><td>${p.id === user.id ? "You" : p.approved ? `<button type="button" data-access="${esc(p.id)}" data-on="0">Remove access</button>${ref.merged && p.id !== company?.owner_id ? ` <button type="button" data-newpw="${esc(p.id)}">New password</button>` : ""}` : `<span class="warn">No access</span> <button type="button" data-access="${esc(p.id)}" data-on="1">Give access</button>`}</td></tr>`).join("")}</tbody></table></div>
+    ${ref.merged ? `<h3 id="lgTitle">Add a person or crew</h3><form id="lgForm" autocomplete="off"><div class="grid">
+      <label id="lgNameW">Name<input id="lgName" placeholder="North Crew"></label><label id="lgUserW">Username or email<input id="lgUser" placeholder="northcrew" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+      <label>Password<input id="lgPass" value="${esc(suggestPassword())}" minlength="8" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+      <label id="lgRoleW">Role<select id="lgRole"><option value="crew">Crew</option><option value="office">Office</option></select></label></div>
+      <p class="row"><button class="pri" id="lgGo">Make the login</button><button type="button" id="lgCancel" hidden>Cancel</button><span class="msg" id="lgMsg"></span></p></form><pre id="lgOut" hidden></pre>` : ""}
     <p class="note">${company ? "People who join with an invite link show up here already approved. Remove access when someone leaves: they're signed out of your company and can't see or send anything, and their past tickets stay." : "Crew members create their own account in the app, then show up here. Click Give access so they can send tickets."} Crew only see their own tickets and never see prices or pay.</p></div>`;
   wireCompany();
+  if ($("lgForm")) {
+    let member = null;  // set: a new password for this person, instead of a new login
+    const mode = p => { member = p; for (const k of ["lgNameW", "lgUserW", "lgRoleW"]) $(k).hidden = !!p; $("lgCancel").hidden = !p; $("lgOut").hidden = true; $("lgMsg").textContent = "";
+      $("lgTitle").textContent = p ? "New password for " + p.name : "Add a person or crew"; $("lgGo").textContent = p ? "Set the password" : "Make the login"; $("lgPass").value = suggestPassword(); };
+    el.querySelectorAll("[data-newpw]").forEach(b => b.onclick = () => { mode(people.find(p => p.id === b.dataset.newpw)); $("lgPass").focus(); });
+    $("lgCancel").onclick = () => mode(null);
+    $("lgForm").onsubmit = async e => { e.preventDefault();
+      const name = member ? member.name : $("lgName").value.trim(), typed = member ? emailToLogin(member.email) : $("lgUser").value.trim(), password = $("lgPass").value, email = loginToEmail(typed);
+      if (!name || !typed) return $("lgMsg").textContent = "Fill in the name and the username.";
+      if (!/^[\w.+-]+@[^\s@]+\.[^\s@]+$/.test(email)) return $("lgMsg").textContent = "Use letters and numbers for the username, or a full email address.";
+      $("lgGo").disabled = true; $("lgMsg").textContent = "Working…";
+      const {error} = await sb.functions.invoke("crew-logins", {body:member ? {action:"set_password", member:member.id, password} : {action:"add_person", name, email, password, role:$("lgRole").value}});
+      let why = error?.message; try { if (error?.context?.json) why = (await error.context.json()).error || why; } catch (x) {}
+      if (error) { $("lgGo").disabled = false; return $("lgMsg").textContent = why; }
+      await renderSetup();
+      $("lgOut").hidden = false; $("lgOut").textContent = `LineworX login for ${name}\n${location.origin + location.pathname}\nUsername: ${emailToLogin(email)}\nPassword: ${password}`; $("lgMsg").textContent = "Done. Hand this out; the password won't be shown again."; $("lgOut").scrollIntoView({block:"center"}); };
+  }
   $("saveSettings").onclick = async () => { const v = {crew_pct:+$("s-crew").value || 0, day_deduct:+$("s-day").value || 0, retainer_pct:+$("s-ret").value || 0, week_start:+$("s-ws").value, split_mode:$("s-mode").value, updated_at:new Date().toISOString()};
     const {error} = await (company ? sb.from("settings").update(v).eq("company_id", company.id) : sb.from("settings").update(v).eq("id", 1)); $("setMsg").textContent = error ? error.message : "Saved"; if (!error) { await loadRef(); weekStart = null; } };
   $("addMem").onclick = () => $("memRows").insertAdjacentHTML("beforeend", `<tr data-id="" data-active="1"><td><input data-k="name" placeholder="Name" aria-label="Name"></td><td><input data-k="pct" type="number" step="0.1" value="0" aria-label="Share"></td>${ref.ratesReady ? `<td><input data-k="rate" type="number" step="0.01" min="0" placeholder="0.00" aria-label="Hourly rate"></td>` : ""}<td><input type="checkbox" data-k="extra" aria-label="Extra"></td><td><button type="button" data-rmnew>Remove</button></td></tr>`);
@@ -704,12 +926,20 @@ async function rowsFromPDF(file) {
   }
   return out;
 }
+// The weekly billing template: week sheets start with "Date" and "Codes", and the rate list is in columns J, K, R and S of another sheet.
+function templateRates(sheets) {
+  const is = (v, w) => String(v ?? "").trim().toLowerCase() === w;
+  if (!sheets.some(d => is(d[0]?.[0], "date") && is(d[1]?.[0], "codes"))) return null;
+  const lists = sheets.map(d => d.filter(r => isCode(r[9]) && typeof r[17] === "number").map(r => [r[9], r[10], r[18], r[17]])).sort((a, b) => b.length - a.length);
+  return lists[0].length ? [["Code", "Description", "Unit", "Price"], ...lists[0]] : null;
+}
 async function readRows(file) {
   const ext = file.name.toLowerCase().split(".").pop();
   if (ext === "csv" || ext === "txt") return parseCSV(await file.text());
   if (ext === "pdf") return rowsFromPDF(file);
   if (ext === "xlsx") { if (!window.readXlsxFile) await loadScript("vendor/read-excel-file.min.js");
-    const sheets = await window.readXlsxFile(file, {worker:false}); return (Array.isArray(sheets) && sheets[0] && sheets[0].data ? sheets.flatMap(s => s.data) : sheets); }
+    const sheets = await window.readXlsxFile(file, {worker:false}); if (!(Array.isArray(sheets) && sheets[0] && sheets[0].data)) return sheets;
+    return templateRates(sheets.map(s => s.data)) || sheets.flatMap(s => s.data); }
   if (ext === "xls") throw new Error("Old .xls files can't be read. In Excel, use File → Save As → Excel Workbook (.xlsx), then pick that file.");
   throw new Error("Pick an .xlsx, .csv or .pdf file.");
 }
