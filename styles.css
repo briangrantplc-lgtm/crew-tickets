@@ -107,3 +107,7 @@ textarea{resize:vertical;line-height:1.4}
 .crewpick label{display:flex;gap:8px;align-items:center;padding:4px 0;font-weight:400}
 .chips label .mh{width:74px;min-height:36px;margin:0 0 0 auto;padding:6px 8px;background:#fff;color:#0b1f4b}
 .chips:has(.mh){grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+#mineMsg:empty{display:none}
+#hoursCard{border:2px solid var(--acc)}
+body.hours #nav,body.hours #t-new,body.hours #t-print,body.hours #t-del{display:none}
+body.hours-only #tf>.card:not(#hoursCard,#whoCard){display:none}

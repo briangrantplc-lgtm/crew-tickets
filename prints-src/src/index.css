@@ -160,3 +160,23 @@ button.danger { border-color: var(--red); color: var(--red); }
 .top .who { visibility: visible; color: #cfd6ea; }
 .vbar { padding-top: calc(6px + env(safe-area-inset-top)); }
 .members .card { margin-bottom: 12px; }
+
+/* Checking over an uploaded redline */
+.done { background: #e8f6ea; border-radius: 10px; padding: 10px 12px; margin: 0; }
+.done a { color: #0b1f4b; font-weight: 600; white-space: nowrap; }
+.rlrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 0; border-bottom: 1px solid #e6e6e6; }
+.rlrow.off .what, .rlrow.off .feet { opacity: .45; }
+.rlrow > input[type=checkbox] { width: 22px; height: 22px; min-height: 0; flex: none; }
+.rlrow .what { flex: 1 1 200px; display: flex; flex-direction: column; font-size: 14px; min-width: 0; }
+.rlrow .feet { font-weight: 700; font-size: 16px; }
+.rlrow select, .rlrow input { width: auto; min-height: 36px; padding: 4px 8px; }
+.rlrow .who { display: flex; gap: 6px; flex-basis: 100%; padding-left: 32px; }
+.rlrow .who input { flex: 1 1 0; min-width: 0; max-width: 190px; }
+.needs { border-color: var(--red); }
+.warnlist { margin: 0; padding-left: 18px; font-size: 13px; }
+
+/* Hourly projects: hours still to enter */
+a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 12px; border: 1px solid #ccc; border-radius: 8px; background: #fff; color: inherit; text-decoration: none; white-space: nowrap; }
+a.button.primary { background: var(--red); border-color: var(--red); color: #fff; }
+.hoursbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; background: #fff4d6; color: #5a3d00; font-size: 14px; font-weight: 600; }
+.modal.blocking { z-index: 15; background: #000a; }

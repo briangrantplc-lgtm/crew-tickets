@@ -76,6 +76,7 @@
   <!-- ===== Daily ticket ===== -->
   <section id="v-ticket" class="view">
     <form id="tf" autocomplete="off">
+      <div class="card" id="hoursCard" hidden><h2 id="h-title"></h2><p id="h-text"></p><button type="button" class="ghost" id="h-later">Not done yet, back to the print</button></div>
       <div class="card">
         <h2 id="tTitle">Daily ticket</h2>
         <p class="warn" id="lockNote" hidden></p>
@@ -88,7 +89,7 @@
         <datalist id="projList"></datalist>
         <label id="bookWrap" hidden>Project type<select id="t-book"></select></label>
       </div>
-      <div class="card"><h2>Who worked <small>tap to change</small></h2><p class="note" id="t-whoNote" hidden>This project is paid by the hour. Enter each person's hours.</p><div class="chips" id="t-who"></div></div>
+      <div class="card" id="whoCard"><h2>Who worked <small>tap to change</small></h2><p class="note" id="t-whoNote" hidden>This project is paid by the hour. Enter each person's hours.</p><div class="chips" id="t-who"></div></div>
       <div class="card" id="printCard"><h2>From the prints <small>entered in Prints, added by itself</small></h2><div class="scroll"><table><tbody id="t-printed"></tbody></table></div></div>
       <div class="card ug" id="remCard"><h2>Removal <small>wreck-out runs</small></h2><div id="t-rem"></div><button type="button" class="dash" data-add="rem">+ Add removal run</button></div>
       <div class="card ug"><h2>Reel numbers</h2><div id="t-reels"></div><button type="button" class="dash" id="addReel">+ Add reel</button></div>
@@ -108,14 +109,14 @@
         <button type="button" id="t-del" class="ghost office" hidden>Delete</button>
         <button type="button" id="t-print" class="ghost">Print</button>
         <button type="button" id="t-new" class="ghost">Clear</button>
-        <button type="submit" class="pri">Save ticket</button>
+        <button type="submit" class="pri" id="t-save">Save ticket</button>
       </div>
     </form>
   </section>
 
   <!-- ===== Ticket list ===== -->
   <section id="v-mine" class="view">
-    <div class="card"><h2 id="mineTitle">Tickets</h2><div id="outbox"></div><div id="mineList" class="list"></div></div>
+    <div class="card"><h2 id="mineTitle">Tickets</h2><p class="ok" id="mineMsg" role="status"></p><div id="outbox"></div><div id="mineList" class="list"></div></div>
     <div class="card"><h2>My login</h2><p class="row"><span id="myLogin"></span><button type="button" id="changePw">Change password</button></p></div>
   </section>
 
@@ -141,6 +142,7 @@
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
+<script src="hours.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

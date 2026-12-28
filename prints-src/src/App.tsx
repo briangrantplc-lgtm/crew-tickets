@@ -4,6 +4,8 @@ import { supabase } from './lib/supabase'
 import type { Job, Print } from './lib/types'
 import Projects from './components/Projects'
 import Viewer from './components/Viewer'
+import HoursBlock from './components/HoursBlock'
+import { useHours } from './lib/hours'
 
 type Me = { id: string; name: string; office: boolean; company_id: string }
 const HOME = '../'
@@ -38,14 +40,17 @@ export default function App() {
     })
   }, [uid])
 
+  const hours = useHours(me && !me.office ? me.id : null)
+
   if (!me) return <div className="center muted">{msg ?? 'Loading…'}</div>
-  if (view) return <Viewer print={view.print} job={view.job} admin={me.office} crewName={me.name} me={me} onBack={() => setView(null)} />
+  if (view) return <Viewer print={view.print} job={view.job} admin={me.office} crewName={me.name} me={me} hours={hours} onBack={() => setView(null)} />
   return (
     <div className="app">
+      {hours.overdue[0] && <HoursBlock day={hours.overdue[0]} />}
       <header className="top">
         <a href={HOME}>‹ LineworX</a><b>Prints</b><span className="who">{me.name}</span>
       </header>
-      <Projects office={me.office} companyId={me.company_id} onOpen={(print, job) => setView({ print, job })} />
+      <Projects office={me.office} companyId={me.company_id} me={me} onOpen={(print, job) => setView({ print, job })} />
     </div>
   )
 }

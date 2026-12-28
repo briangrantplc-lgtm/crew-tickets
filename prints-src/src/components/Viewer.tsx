@@ -19,6 +19,8 @@ import type { Callout, Offset } from '../lib/types'
 import TerminalDialog from './TerminalDialog'
 import ChangeDialog from './ChangeDialog'
 import ChangesPanel from './ChangesPanel'
+import HoursBlock from './HoursBlock'
+import { dayName, hoursLink, keepPrintProject, type HoursState } from '../lib/hours'
 
 const TOOLS: { id: Tool; label: string; icon: string }[] = [
   { id: 'pan', label: 'Move / select', icon: '✋' },
@@ -44,8 +46,8 @@ const MAX_ZOOM = 12
 
 type Draft = Omit<Redline, 'id' | 'print_id'> | null
 
-export default function Viewer({ print, job, admin, crewName, me, onBack }: {
-  print: Print; job: Job; admin: boolean; crewName: string; me: { id: string; name: string }; onBack: () => void
+export default function Viewer({ print, job, admin, crewName, me, hours, onBack }: {
+  print: Print; job: Job; admin: boolean; crewName: string; me: { id: string; name: string }; hours: HoursState; onBack: () => void
 }) {
   const [mode, setMode] = useState<'markup' | 'footage'>(() => (localStorage.getItem('viewer-mode') as 'footage') || 'markup')
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null)
@@ -78,6 +80,12 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
   const entries = useSynced<Entry>('entries', 'print_id', print.id)
   const symbols = useSynced<Symbol>('symbols', 'company_id', job.company_id)
   const changes = useSynced<Change>('changes', 'print_id', print.id)
+  const [leaving, setLeaving] = useState(false)
+  // Hourly project: this crew's footage calls for hours, so look again whenever some is saved, sent or removed.
+  const { check: checkHours } = hours
+  useEffect(() => { keepPrintProject(print.id, job.id) }, [print.id, job.id])
+  useEffect(() => { checkHours() }, [entries.pending, checkHours])
+  const hoursDue = hours.owed.find((d) => d.project_id === job.id)
   const pending = redPending + locs.pending + runs.pending + entries.pending + symbols.pending + changes.pending
   const original = useRef<ArrayBuffer | null>(null)
   const pendingSelect = useRef<string | null>(null)
@@ -106,7 +114,7 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
     ;(async () => {
       try {
         const cache = 'caches' in window ? await caches.open('prints') : null
-        const key = `/print-cache/${print.id}`
+        const key = `/print-cache/${print.storage_path}`
         let buf: ArrayBuffer | null = null
         const hit = await cache?.match(key)
         if (hit) buf = await hit.arrayBuffer()
@@ -370,7 +378,7 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
   async function exportPdf() {
     if (!original.current || !doc) throw new Error('The print is still loading.')
     const blob = await buildRedlinedPdf(original.current, doc, redlines, changes.rows, numbers, locs.rows, entries.rows,
-      { jobName: job.name || 'Project', jobNumber: job.number, fileName: print.file_name })
+      { jobName: job.name || 'Project', jobNumber: job.number, fileName: print.file_name, printId: print.id })
     download(blob, `${baseName}_REDLINE.pdf`)
   }
 
@@ -536,7 +544,7 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
   return (
     <div className="viewer">
       <div className="vbar">
-        <button onClick={onBack} aria-label="Back">‹ Projects</button>
+        <button onClick={() => (hoursDue ? setLeaving(true) : onBack())} aria-label="Back">‹ Projects</button>
         <div className="vtitle"><b>{job.number}</b> <span className="muted">{print.file_name}</span></div>
         <div className="seg" role="tablist">
           <button className={mode === 'markup' ? 'on' : ''} onClick={() => { setMode('markup'); setTool('pan'); setRunDraft(null); setMoving(null) }}>Redline</button>
@@ -556,6 +564,27 @@ export default function Viewer({ print, job, admin, crewName, me, onBack }: {
           {pending ? `● ${pending} unsaved` : '● Saved'}
         </span>
       </div>
+
+      {hoursDue && (
+        <div className="hoursbar">
+          <span>Hourly job: no hours yet for {dayName(hoursDue.date)}.</span>
+          <a className="button" href={hoursLink(hoursDue)}>Enter hours</a>
+        </div>
+      )}
+      {hours.overdue[0] && !openLoc && !editRun && !openChange && !teachTpl && !runDraft && !textAt && <HoursBlock day={hours.overdue[0]} />}
+      {leaving && hoursDue && (
+        <div className="modal">
+          <div className="sheetcard">
+            <div className="mhead"><b>Done for the day on {job.number}?</b></div>
+            <p>This job is paid by the hour. If you're done, enter everyone's hours now.</p>
+            <div className="row">
+              <button onClick={() => { setLeaving(false); onBack() }}>Not done yet</button>
+              <span className="grow" />
+              <a className="button primary" href={hoursLink(hoursDue)}>Done, enter hours</a>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="stage" ref={stage} onScroll={handleScroll}
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}

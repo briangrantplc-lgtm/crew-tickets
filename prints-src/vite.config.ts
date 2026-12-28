@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -24,6 +26,8 @@ export default defineConfig({
       workbox: {
         importScripts: ['sw-takeover.js'], globIgnores: ['sw-takeover.js'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         globPatterns: ['**/*.{js,mjs,css,html}'],
+        // Shared with LineworX, one folder up. Build again after changing it, so devices fetch the new one.
+        additionalManifestEntries: [{ url: '../hours.js', revision: createHash('md5').update(readFileSync('../hours.js')).digest('hex') }],
         runtimeCaching: [{ urlPattern: /\/(config\.js|icons\/.*)$/, handler: 'NetworkFirst', options: { cacheName: 'lineworx-prints-shared' } }],
       },
     }),

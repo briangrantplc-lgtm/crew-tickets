@@ -95,6 +95,8 @@ Under **Setup → Projects**, the **Crews who can use it** column lists your cre
 ## Hourly pay (update 7)
 Each project (or project type) has **Crew paid by**: *Production %* (the crew pool, as before) or *Hourly*. Set hourly rates per person in **Setup → Crew list** (only the office can see them). On an hourly project, the ticket's Who worked list asks for each person's hours, and Pay = hours × rate. The $/day deduction applies only to production-% tickets. Company = billed − retainer − crew pay.
 
+**Hours for print work (update 11, `supabase/011_print_hours.sql`, run after 010):** when a crew enters footage on a print of an hourly project, that day needs hours too. The print shows a reminder, and leaving it asks if they are done for the day. Once the day is over (4 in the morning Eastern) that login can't use anything in LineworX or Prints until the hours are saved. This also holds with no signal. Hours from anyone on the same crew count, and the office is never stopped. A week that has locked is not asked for, because crews can't add to it; the office fills it in. The rules are in `hours.js`, used by both parts of the app; after changing it, build `prints-src/` again.
+
 ## Import a rate sheet
 The office **Import** tab reads a customer's price list (Excel .xlsx, CSV, or a PDF with real text, not a scan), finds each code, description, unit and pay rate, and shows them in a table to check and fix before saving. Save them as a new project type, or into an existing one (optionally updating prices for codes it already has). Libraries: `vendor/read-excel-file.min.js` (MIT) and `vendor/pdfjs/` (pdf.js, Apache-2.0), loaded only when the Import tab is used.
 
@@ -108,6 +110,7 @@ Run `supabase/008_prices_office_only.sql`, `009_prints.sql` and `010_week_lock.s
 - **Weeks lock** when they end (midnight Eastern). The office can press **Unlock to fix a mistake** under Billing or Pay; it locks again after 24 hours or with **Lock again now**. The week keeps the money rules it ended with unless the office picks **Use today's pay rules for this week**.
 - **Corrections on a print** for a locked week bill as a difference in the current week. Made while that week is unlocked, they bill in that week.
 - **Deleting a print** (office only) is under Prints, next to each print. Its pins, markups and footage go with it, and the footage comes off open weeks' tickets. A print with work in a locked week can't be deleted until that week is unlocked.
+- **Uploading a completed redline:** *Add print or redline (PDF)* recognizes footage callouts, either Bluebeam comments or a redlined PDF downloaded from Prints. It lists each cable and terminal it read and what it couldn't, the office fills in the crew, date and Primary/Secondary, and Save enters it on the print, which bills it. Uploading the same redline again updates that print instead of billing twice. Handwritten or flattened scans aren't read; they are added as plain prints. The reader is `prints-src/src/lib/readRedline.ts`.
 - **Logins:** Setup, People with access, Add a person or crew. Usernames work without an email address.
 
 The source of the Prints section is `prints-src/`. After changing it, run `npm ci && npm run build` there; it writes `prints/`, which is what the site serves. Never edit `prints/` by hand.
