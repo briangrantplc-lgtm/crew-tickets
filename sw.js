@@ -1,8 +1,8 @@
 // Keeps the app's own files on the device so it opens with no signal.
 // The Prints section (prints/) has its own copy of this and its own saved files on the device, so leave those alone.
 // Database calls (Supabase) always go to the network; the app queues tickets itself when offline.
-const CACHE = "lineworx-v21";
-const FILES = ["./", "index.html", "styles.css", "app.js", "config.js", "vendor/supabase.js", "manifest.webmanifest", "icons/lx.svg", "icons/lx-192.png", "icons/lx-512.png", "icons/lx-180.png"];
+const CACHE = "lineworx-v22";
+const FILES = ["./", "index.html", "styles.css", "app.js", "hours.js", "config.js", "vendor/supabase.js", "manifest.webmanifest", "icons/lx.svg", "icons/lx-192.png", "icons/lx-512.png", "icons/lx-180.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("lineworx-v") && k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", e => {

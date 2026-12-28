@@ -72,6 +72,7 @@ function route() {
   if (!user) return show("login");
   if (recovering) return show("newpass");
   if (!profile || !profile.approved) return show("pending");
+  if (needHours()) { show("ticket"); return renderTicket(); }
   let v = (location.hash || "#ticket").slice(1);
   const officeOnly = ["billing", "pay", "setup", "import"];
   if (!["ticket", "mine", ...officeOnly].includes(v) || (officeOnly.includes(v) && !isOffice())) v = "ticket";
@@ -83,6 +84,11 @@ function route() {
   if (v === "import") renderImport();
 }
 addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible" || !user || !profile?.approved || isOffice() || hoursFor) return;
+  await Hours.refresh(sb, user.id);
+  if (!hoursFor && Hours.overdue(user.id).length) route();
+});
 function setNet() { const n = waitingCount(); $("net").textContent = (navigator.onLine ? "Online" : "Offline") + (n ? " · " + n + " waiting to send" : ""); }
 addEventListener("online", () => { setNet(); flush(); });
 addEventListener("offline", setNet);
@@ -136,9 +142,9 @@ $("authForm").onsubmit = async e => {
 $("menuBtn").onclick = async () => { const printWork = Object.keys(localStorage).some(k => k.startsWith("sync-queue:") && localStorage.getItem(k) !== "[]");
   if ((waitingCount() || printWork) && !(await ask((printWork ? "Some work on prints" : "Some tickets") + " hasn't been sent yet. It stays on this device. Sign out anyway?", "Sign out"))) return; await sb.auth.signOut();
   // Don't leave one company's crew list and prices on a shared tablet.
-  for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-company"]) localStorage.removeItem(k);
+  for (const k of ["ct-ref", "ct-profile", "ct-draft", "ct-draft-held", "ct-company"]) localStorage.removeItem(k);
   try { indexedDB.deleteDatabase("lineworx-prints"); caches.delete("prints"); } catch (e) {}
-  ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; };
+  ref = {settings:null, members:[], prices:[], books:[], projects:[]}; T = null; company = null; hoursFor = null; };
 $("recheck").onclick = () => loadProfile();
 $("forgotBtn").onclick = async () => {
   const email = $("aEmail").value.trim();
@@ -172,7 +178,7 @@ async function loadProfile() {
   document.body.classList.toggle("is-office", isOffice());
   $("nav").hidden = !(profile && profile.approved); 
   $("mineTitle").textContent = isOffice() ? "All tickets" : "My tickets";
-  if (profile && profile.approved) { await loadRef(); flush(); }
+  if (profile && profile.approved) { await loadRef(); if (!isOffice()) await Hours.refresh(sb, user.id); flush(); }
   route();
 }
 async function loadRef() {
@@ -230,6 +236,48 @@ async function syncPrints() {
     printNotes = await kit.syncPrintWork(ref.projects, new Map((people || []).map(x => [x.id, x.name])));
   } catch (e) { console.error(e); printNotes = ["Work from the prints couldn't be added just now, so these numbers may be missing some of it: " + e.message]; }
 }
+
+// ---------- hours for hourly projects ----------
+// Footage on a print of an hourly project needs that day's hours too. Once the day is over, or when the crew says on
+// the print that they are done, the hours are all this screen offers until they are saved (see hours.js).
+let hoursFor = null;  // {project_id, number, date, crew, must}: the day being asked for. must = the day is over
+function needHours() {
+  if (!user || isOffice() || !canSave()) { hoursFor = null; document.body.classList.remove("hours", "hours-only"); return false; }
+  const over = Hours.overdue(user.id)[0], [, project, date] = location.hash.match(/^#hours=([^:]+):(.+)$/) || [];
+  const day = over || Hours.owed(user.id).find(d => d.project_id === project && d.date === date);
+  const same = day && hoursFor && day.project_id === hoursFor.project_id && day.date === hoursFor.date;
+  hoursFor = day ? {...day, must:!!over} : null;
+  document.body.classList.toggle("hours", !!day);
+  if (!same) startHours();
+  document.body.classList.toggle("hours-only", !!(day && T.forHours));
+  return !!day;
+}
+// Opens the ticket for the day in hoursFor, or goes back to the ticket that was being filled in before.
+function startHours() {
+  T ||= store.get("ct-draft", null);
+  const isFor = (t, d) => t && t.date === d.date && t.job.trim().toLowerCase() === d.number.toLowerCase();
+  if (T?.forHours && !(hoursFor && isFor(T, hoursFor))) { T = store.get("ct-draft-held", null); localStorage.removeItem("ct-draft-held"); if (T) saveDraft(); else localStorage.removeItem("ct-draft"); }
+  if (!hoursFor || isFor(T, hoursFor)) return;  // a ticket already started for that day is the one to finish
+  if (T) store.set("ct-draft-held", T);
+  const p = ref.projects.find(x => x.id === hoursFor.project_id), last = store.get("ct-lastroster", []);
+  const fresh = T = {...blank(), date:hoursFor.date, job:p.number, city:p.city || "", book_id:p.book_id, crew:hoursFor.crew || profile.name || "", rem:[], roster:activeMembers().filter(m => last.includes(m.id)).map(m => m.id), forHours:true};
+  saveDraft();
+  // A ticket already sent for that day without hours gets them, rather than a second ticket.
+  const before = JSON.stringify(fresh);
+  sb.from("tickets").select("*").eq("created_by", user.id).eq("date", fresh.date).then(({data}) => {
+    const r = (data || []).find(x => isFor(x, {date:fresh.date, number:fresh.job}));
+    if (r && T === fresh && JSON.stringify(T) === before) { T = {...fromRow(r), forHours:true}; renderTicket(); }
+  });
+}
+function hoursNote() {
+  $("hoursCard").hidden = !hoursFor; $("t-save").textContent = hoursFor ? "Save hours" : "Save ticket";
+  for (const k of ["date", "job"]) $("t-" + k).disabled ||= !!hoursFor;
+  if (!hoursFor) return;
+  $("h-title").textContent = "Enter hours for " + fmtDay(hoursFor.date) + ", project " + hoursFor.number;
+  $("h-text").textContent = "This project is paid by the hour, and footage was entered that day. Check everyone who worked and put in their hours." + (hoursFor.must ? " You can go on once they're saved." : "");
+  $("h-later").hidden = hoursFor.must;
+}
+$("h-later").onclick = () => { history.replaceState(null, "", "#ticket"); needHours(); location.href = "prints/"; };
 
 // ---------- ticket form ----------
 const run = () => ({street:"", print:"", smh:"", emh:"", c:{}, ft:""});
@@ -313,6 +361,7 @@ function renderTicket() {
   $("t-pla").innerHTML = T.pla.map((r, i) => runHTML("pla", r, i)).join("");
   $("t-reels").innerHTML = T.reels.map((r, i) => `<div class="reel"><input data-reel="${i}" placeholder="Reel #" value="${esc(r)}" aria-label="Reel ${i + 1}"><button type="button" class="x" data-delreel="${i}" aria-label="Remove reel">✕</button></div>`).join("");
   $("t-hrs").innerHTML = T.hrs.map((h, i) => `<div class="line" data-hr="${i}"><label>Who / what<select data-f="code">${hrCodes(T).map(c => `<option value="${esc(c)}"${h.code === c ? " selected" : ""}>${esc(c)} ${esc(pr[c]?.description || "")}</option>`).join("")}</select><input data-f="who" placeholder="Name or truck #" value="${esc(h.who)}"></label><label>Hours<input data-f="hrs" type="number" inputmode="decimal" min="0" step="0.25" value="${esc(h.hrs)}"></label><button type="button" class="x" data-delhr="${i}" aria-label="Remove line">✕</button></div>`).join("");
+  hoursNote();
   totals();
 }
 // Can this ticket be saved as it stands? The database has the last word (update 10).
@@ -372,15 +421,26 @@ tf.addEventListener("submit", async e => {
   if (lockedNow(T) && !canFillRoster(T)) return flash(isOffice() ? "That week is locked. Unlock it under Billing first." : "That week is locked. Ask the office to unlock it.", 7000);
   if (activeMembers().length && !T.roster.length) return flash("Check who worked");
   if (hourly(T) && T.roster.some(id => !(+(T.mh || {})[id] > 0))) return flash("This project is paid hourly. Enter hours for everyone who worked.", 7000);
-  if (!allLines(T).length && !(await ask("This ticket has no footage, manholes or hours." + (ref.merged ? " Footage you entered on the prints is added by itself." : "") + " Save it?", "Save"))) return;
+  const day = !isOffice() && !T.existing && hourly(T) && projOf(T) && Hours.days(user.id).find(d => d.done && d.date === T.date && d.project_id === projOf(T).id);
+  if (day && !(await ask("Hours for this project and day are already in. To add to them, open that ticket from List. Send a second ticket anyway? Its hours will be paid on top.", "Send anyway"))) return;
+  if (!hoursFor && !allLines(T).length && !(await ask("This ticket has no footage, manholes or hours." + (ref.merged ? " Footage you entered on the prints is added by itself." : "") + " Save it?", "Save"))) return;
   store.set("ct-lastcrew", T.crew);
   if (!canSave()) return flash("Tickets can't be saved: the company subscription has ended. The office can renew it under Setup.", 8000);
   const id = T.id; outbox[id] = toRow(T); outboxBy[id] = user.id;
   const kept = saveOutbox();
   if (!kept && !(await flush(id))) { delete outbox[id]; delete outboxBy[id]; return flash("NOT saved: this device is out of storage and there's no signal. Leave this ticket open and tap Save again once you have signal.", 15000); }
-  T = blank(); renderTicket(); scrollTo({top:0});
+  store.set("ct-lastroster", T.roster);
+  if (!isOffice() && hourly(T) && projOf(T)) Hours.saved(user.id, projOf(T).id, T.date);
+  const forHours = !!hoursFor;
+  if (forHours) {
+    if (!T.forHours) { T = null; localStorage.removeItem("ct-draft"); }
+    history.replaceState(null, "", "#mine");  // not a blank ticket: that invites entering the same day twice
+    route();
+  } else { T = blank(); renderTicket(); }
+  scrollTo({top:0});
   const sent = await flush(id);
   flash(sent ? "Saved and sent to the office" : sendErrors[id] ? "Saved on this device, but not sent: " + sendErrors[id] : "Saved on this device. It will send when there's signal.", 8000);
+  if (forHours && !hoursFor) { loadMine(); $("mineMsg").textContent = sent ? "Hours saved and sent to the office." : "Hours saved on this device."; setTimeout(() => $("mineMsg").textContent = "", 8000); }
 });
 
 // Send any tickets waiting on this device. Returns true if everything (or the ticket asked about) went.
